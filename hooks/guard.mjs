@@ -494,18 +494,20 @@ function hcGetTerminal(target) {
 
 function hcTargetInfo(target) {
   const t = hcGetTerminal(target);
-  if (!t) return { provider: 'unknown', parent: '', status: '' };
+  if (!t) return { provider: 'unknown', address: '', parent: '', status: '', state: '' };
+  const address = typeof t.address === 'string' ? t.address : '';
   const parent = typeof t.parent === 'string' ? t.parent : '';
+  const state = typeof t.state === 'string' ? t.state.toLowerCase() : '';
   const status = typeof t.status?.state === 'string' ? t.status.state.toLowerCase() : '';
   const argv = Array.isArray(t.argv) ? t.argv.map(String) : [];
   const launchIdx = unwrapEnvIndex(argv, 0);
   const launch = argv[launchIdx < argv.length ? launchIdx : 0] || null;
   const programs = [launch, t.foreground?.name, t.status?.app].map((name) => typeof name === 'string' ? verbOf(name) : '');
-  if (programs.some((name) => AGY_PROGRAM.test(name))) return { provider: 'agy', parent, status };
-  if (typeof t.address === 'string' && t.state === 'live' && (programs[1] || programs[2] || (programs[0] && !WRAPPER.test(programs[0])))) {
-    return { provider: 'other', parent, status };
+  if (programs.some((name) => AGY_PROGRAM.test(name))) return { provider: 'agy', address, parent, status, state };
+  if (address && state === 'live' && (programs[1] || programs[2] || (programs[0] && !WRAPPER.test(programs[0])))) {
+    return { provider: 'other', address, parent, status, state };
   }
-  return { provider: 'unknown', parent, status };
+  return { provider: 'unknown', address, parent, status, state };
 }
 
 let callerCache;
@@ -519,15 +521,16 @@ function callerInfo() {
     || /^sub:([a-z0-9_.-]+)$/i.exec(roleEnv);
   if (envSub) {
     const stem = envSub[1].toLowerCase();
-    callerCache = { id, name: stem, subStem: stem, isWorker: false };
+    callerCache = { id, name: stem, subStem: stem, isWorker: false, parent: '' };
     return callerCache;
   }
   const t = id ? hcGetTerminal(id) : null;
   const hcName = typeof t?.name === 'string' ? t.name : '';
+  const parent = typeof t?.parent === 'string' ? t.parent : '';
   const name = hcName || roleEnv;
   const sub = /^((?:sub|agy)-[a-z0-9_.-]+-(?:review|research|flash)-\d+)$/i.exec(hcName);
   const isWorker = /^task-[a-z0-9_.-]+$/i.test(hcName) || /^(worker|task-[a-z0-9_.-]+)$/i.test(roleEnv);
-  callerCache = { id, name, subStem: sub ? sub[1].toLowerCase() : null, isWorker };
+  callerCache = { id, name, subStem: sub ? sub[1].toLowerCase() : null, isWorker, parent };
   return callerCache;
 }
 
@@ -914,14 +917,25 @@ function main() {
         rateActions.push({ kind: 'run', agy: AGY_PROGRAM.test(hcInfo.targetVerb), name: (hcInfo.name || '').toLowerCase() });
       }
       if (/^(send|keys|interrupt)$/.test(hcSub) && !hcHelp) {
-        const targetIndex = hcArgumentIndex(w, hcIndex + 1, /^--(if|timeout|wait|force)$/i);
+        const dashDash = w.findIndex((t, idx) => idx > hcIndex && norm(t) === '--');
+        const optSlice = dashDash >= 0 ? w.slice(hcIndex + 1, dashDash) : w.slice(hcIndex + 1);
+        if (hcSub === 'send' && optSlice.some((t) => !/^["'`]/.test(t.trim()) && /^--force$/i.test(norm(t)))) {
+          block('hc send --force는 승인 대기(blocked) 중인 터미널에 입력을 강제로 보내므로 쓰지 않는다(대리 승인)');
+        }
+        const targetIndex = hcArgumentIndex(w, hcIndex + 1, /^--(if|timeout)$/i);
         const target = norm(w[targetIndex] || '');
         const caller = callerInfo();
-        const targetInfo = (caller.isWorker || hcSub !== 'interrupt') && target ? hcTargetInfo(target) : { parent: '', status: '' };
+        const targetInfo = (caller.isWorker || hcSub !== 'interrupt') && target ? hcTargetInfo(target) : { address: '', parent: '', status: '', state: '' };
         if (caller.isWorker) {
-          const { parent } = targetInfo;
-          if (!parent || parent !== caller.id) {
-            block(`작업자 세션(${caller.name})은 자기가 띄운 직계 자식 터미널 외에는 입력·제어하지 않는다 (hc ${hcSub})`);
+          const isDirectChild = Boolean(caller.id && targetInfo.parent === caller.id);
+          const isParentReport = hcSub === 'send' && Boolean(caller.parent && targetInfo.address && targetInfo.address === caller.parent && targetInfo.state === 'live');
+          if (!isDirectChild && !isParentReport) {
+            block(hcSub === 'send'
+              ? `작업자 세션(${caller.name})은 자기를 띄운 부모 터미널(${caller.parent || '없음'}) 보고 알림과 직계 자식 터미널 외에는 hc send를 보내지 않는다`
+              : `작업자 세션(${caller.name})은 자기가 띄운 직계 자식 터미널 외에는 입력·제어하지 않는다 (hc ${hcSub})`);
+          }
+          if (isParentReport && !isDirectChild && optSlice.some((t) => !/^["'`]/.test(t.trim()) && /^--wait$/i.test(norm(t)))) {
+            block(`작업자 세션(${caller.name})이 부모 터미널(${caller.parent})에 보고할 때는 교착을 막기 위해 --wait 없이 hc send만 실행하고 턴을 끝낸다`);
           }
         }
         // No proxy approval: a terminal waiting on a permission prompt (blocked) only takes a refusal (esc / ctrl+c)

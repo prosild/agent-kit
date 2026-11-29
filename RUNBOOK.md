@@ -28,7 +28,7 @@
 
 ## 3. hc 보고·전송·이름 규칙
 - `hc run --name`은 소문자 영문·숫자·`-`·`_` 1~32자만 받는다(점 `.`과 대문자는 거부된다). 이름은 PC 전체에서 유일해야 하므로 프로젝트 약칭 `<p>`와 소문자 작업 ID를 넣는다: 작업자 `task-<p>-<id>`, 대화형 조사 `sub-<p>-<id>-research-<n>`. `<p>`는 `AGENTS.md`의 `hc 이름 약칭`이다(`init.ps1`이 자동 생성). `hc run`에는 `--env` 옵션이 없고(`hc exec` 전용) `--name`과 초기 프롬프트로 역할이 자동 식별되므로 `--env`나 `env` 래퍼를 붙이지 않는다(`AGENTKIT_ROLE`은 헤드리스 실행과 `manual` 수동 터미널 전용).
-- 대화형 작업자에 후속 지시를 보낼 때는 `hc send --wait <대상> "<내용>"`을 써서 전송과 해당 턴 종료 대기를 한 번에 처리한다(`hc send`는 자동으로 Enter를 입력하므로 확인 없이 `hc keys enter`를 추가로 누르지 않는다).
+- 대화형 작업자에 후속 지시를 보낼 때는 `hc send --wait <대상> "<내용>"`을 써서 전송과 해당 턴 종료 대기를 한 번에 처리한다(`hc send`는 자동으로 Enter를 입력하므로 확인 없이 `hc keys enter`를 추가로 누르지 않는다). 반대로 작업자가 자기를 띄운 부모(설계자) 터미널에 완료·막힘을 알릴 때는 상세 내용을 `handoff/<ID>-report.md`에 먼저 쓴 뒤 `--wait` 없이 `hc send <부모 주소> "<한 줄 요약과 보고 파일 경로>"`만 보내고 턴을 끝낸다.
 - 프롬프트·작업 인계·자료 발췌에서 요청·배정·실행한 사람, 모델, 세션 ID, 별칭을 생략한다. 실행 인자·이름은 ASCII로 쓰고 한글 지시는 파일에 적어 경로를 넘긴다.
 - Claude의 `--add-dir`는 가변 인자이므로 프롬프트 앞에 `'--'`를 둔다. 실행 명령의 `--`는 작은따옴표 `'--'`로 감싼다(Codex PowerShell 파서 호환).
 
@@ -61,9 +61,9 @@
   - 저장소 정책이 막는 `git push`(`agentkit.*` 설정이 하나도 없는, 키트로 설정한 적 없는 저장소에는 push 규칙을 적용하지 않는다)와 `pre-push` 우회(`--no-verify`, `core.hooksPath`, `GIT_CONFIG_*`, `send-pack`), `git config agentkit.*` 직접 변조, 작업자의 `--match-head-commit` 없는 `gh pr merge`
   - 권한·훅 우회 플래그(`--dangerously-*`, `bypassPermissions`, `--bare`, `--safe-mode`, `--restricted`, user 없는 `--setting-sources`, `-a never`, `danger-full-access`, Codex `features.hooks=false`·`--disable hooks`·`--ignore-user-config`·`--ignore-rules`, `--settings`의 `disableAllHooks` 등)
   - `.git/hooks`·`.git/config`·`.git` 삭제, `handoff/<ID>/`의 승인·수락·검증 증거(상위 폴더 삭제 포함) 직접 변경, 일반 세션의 `agent-kit/**` 및 전역·로컬 에이전트 설정(`.claude/`·`.mcp.json`·`.codex/`·`.gemini/`·`.agents/`·`.agent/`·`_agents/`·`hc-rate.json`) 변경, 훅 비활성화(`"enabled": false`, `"disableAllHooks": true`)
-  - 하위 세션(`sub-*` 및 AGY `conversationId` 유지 스코프)의 `hc` 제어(`hc exec` 포함)·서브에이전트/워크플로 증식·`verify.ps1`·`init.ps1` 실행, 작업자 세션의 타 작업자 실행·`-Prepare`/`-Accept`/`-Cancel`(중첩 `powershell -Command` 포함)·정책 변경·직계 자식 외 터미널 제어.
+  - 하위 세션(`sub-*` 및 AGY `conversationId` 유지 스코프)의 `hc` 제어(`hc exec` 포함)·서브에이전트/워크플로 증식·`verify.ps1`·`init.ps1` 실행, 작업자 세션의 타 작업자 실행·`-Prepare`/`-Accept`/`-Cancel`(중첩 `powershell -Command` 포함)·정책 변경·타 터미널 제어(자기를 띄운 부모 터미널로 보고를 알리는 `--wait` 없는 `hc send`와 직계 자식 터미널 제어만 허용).
   - 작업자·하위 세션의 설계자 소유 지침 파일(키트 프로젝트 루트의 `AGENTS.md`·`SPEC.md`·`SESSION_HANDOFF.md`·`agent-roles/`) 변경, 작업자의 검토 보고서(`handoff/sub-…-review-<n>-report.md`) 작성, 다른 검토의 보고서 작성.
-  - 대리 승인: 승인 대기(`blocked`) 중인 터미널에 보내는 `hc keys`·`hc send`(거부하는 `esc`·`ctrl+c`만 허용).
+  - 대리 승인: 승인 대기(`blocked`) 중인 터미널에 보내는 `hc keys`·`hc send` 및 `hc send --force`(거부하는 `esc`·`ctrl+c`만 허용).
 - 제출·호출 정책 설정: `init.ps1 -GitSetup -Target <저장소 루트> -Submission <pr|direct|local> [-ProtectedBranches <CSV>] [-Base <ref>] [-CrossAgentMode <auto|manual>] [-MaxVerifyFailures <int>] [-ProjectRoot <상위 폴더>] [-TrackSpec]`.
 
 ## 10. 세션·저장소 관리
