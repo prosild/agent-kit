@@ -308,7 +308,7 @@ function Resolve-TemplateText([string]$txt, [bool]$isAgents, [bool]$isExisting) 
     $res = $res.Replace('/skills/antigravity-delegate/', '/skills/agent-delegate/')
     # Refresh moved agent-kit absolute paths inside existing project instruction files (README.md section "재개")
     if ($isExisting) {
-        $res = [regex]::Replace($res, '(?:[A-Za-z]:/|/|~/)[^\s`"''<>()|]+?/agent-kit(?=/(?:init\.ps1|verify\.ps1|check-tools\.ps1|cleanup\.ps1|update-tools\.ps1|RUNBOOK\.md|EXPERIENCE\.md|PRINCIPLES\.md|skills/|hooks/|templates/))', $kitPosix)
+        $res = [regex]::Replace($res, '(?:[A-Za-z]:/|/|~/)[^\s`"''<>()|]+?/agent-kit(?=/(?:init\.ps1|verify\.ps1|check-tools\.ps1|cleanup\.ps1|update-tools\.ps1|RUNBOOK\.md|EXPERIENCE\.md|PRINCIPLES\.md|skills/|hooks/|templates/|tools/))', $kitPosix)
         if ($isAgents -and $res -notmatch [regex]::Escape($hcPrefixLabel)) {
             $lineToAdd = "- $hcPrefixLabel ``<p>``: ``$hcp``"
             if ($res -match '(?m)^# .+\r?\n') {

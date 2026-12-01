@@ -42,7 +42,7 @@ if ($Accept) {
     Write-Output ("TOOLS: recorded " + (($rec.Keys | ForEach-Object { "$_ $($rec[$_])" }) -join ', '))
     exit 0
 }
-# Harness hook configuration integrity check (AgentShield-style check for unresolved <agent-kit> or missing guard.mjs).
+# Harness hook configuration integrity check (AgentShield-style check for unresolved <agent-kit>, disabled hooks, or missing guard.mjs).
 $homeDir = if ($env:AGENTKIT_HOME) { $env:AGENTKIT_HOME } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
 $hookIssues = @()
 if ($homeDir) {
@@ -56,19 +56,48 @@ if ($homeDir) {
         if (-not (Test-Path -LiteralPath $hp -PathType Leaf -ErrorAction SilentlyContinue)) { continue }
         try {
             $ht = [IO.File]::ReadAllText($hp)
-            if ($ht -match '<agent-kit>') { $hookIssues += "$hk hook has unresolved <agent-kit> placeholder ($hp)" }
-            elseif ($ht -notmatch 'guard\.mjs') { $hookIssues += "$hk config has no guard.mjs hook registered ($hp)" }
-            elseif ($ht -match '"disableAllHooks"\s*:\s*true' -or ($hk -eq 'agy' -and $ht -match '"agent-kit-guard"\s*:\s*\{[^}]*"enabled"\s*:\s*false')) {
-                $hookIssues += "$hk guard.mjs hook is disabled ($hp)"
+            if ($ht -match '<agent-kit>') { $hookIssues += "$hk hook has unresolved <agent-kit> placeholder ($hp)"; continue }
+            $json = $null
+            try { $json = $ht | ConvertFrom-Json -ErrorAction Stop }
+            catch { $hookIssues += "$hk config is invalid JSON ($hp)"; continue }
+            $hasGuardCmd = ($ht -match 'guard\.mjs')
+            $hasClaudePlugin = $false
+            if ($hk -eq 'claude' -and $json -and $json.PSObject.Properties['enabledPlugins'] -and $json.enabledPlugins) {
+                foreach ($ep in $json.enabledPlugins.PSObject.Properties) {
+                    if ($ep.Name -match '^agent-kit(@|$)' -and $ep.Value -eq $true) { $hasClaudePlugin = $true; break }
+                }
+            }
+            $disabled = ($json -and $json.PSObject.Properties['disableAllHooks'] -and $json.disableAllHooks -eq $true)
+            if ($hk -eq 'agy' -and $json -and $json.PSObject.Properties['agent-kit-guard'] -and $json.'agent-kit-guard') {
+                $ag = $json.'agent-kit-guard'
+                if ($ag.PSObject.Properties['enabled'] -and $ag.enabled -eq $false) { $disabled = $true }
+            }
+            if ($disabled) { $hookIssues += "$hk guard.mjs hook is disabled ($hp)" }
+            if ($hk -eq 'claude') {
+                if ($hasGuardCmd -and $hasClaudePlugin) { $hookIssues += "claude has guard registered in both settings.json and plugin ($hp)" }
+                elseif (-not $hasGuardCmd -and -not $hasClaudePlugin) { $hookIssues += "claude config has no guard.mjs hook registered or agent-kit plugin enabled ($hp)" }
+            } elseif (-not $hasGuardCmd) {
+                $hookIssues += "$hk config has no guard.mjs hook registered ($hp)"
             }
         } catch {}
     }
 }
+$defaultsFile = if ($env:AGENTKIT_DEFAULTS_FILE) { $env:AGENTKIT_DEFAULTS_FILE } elseif (-not $env:AGENTKIT_HOME) { Join-Path $PSScriptRoot 'local-defaults.json' } else { '' }
+$defaultIssues = @()
+if ($defaultsFile -and (Test-Path -LiteralPath $defaultsFile -PathType Leaf -ErrorAction SilentlyContinue)) {
+    try {
+        $dt = [IO.File]::ReadAllText($defaultsFile)
+        foreach ($m in [regex]::Matches($dt, '\bgemini-4-argon-(?:low|medium|high|xhigh)\b')) {
+            if ($defaultIssues -notcontains $m.Value) { $defaultIssues += $m.Value }
+        }
+    } catch {}
+}
 $hookSuffix = if ($hookIssues.Count) { " [hooks: WARN $($hookIssues -join '; ')]" } else { '' }
+$defaultSuffix = if ($defaultIssues.Count) { " [defaults: WARN retired model ID in local-defaults.json: $($defaultIssues -join ', ')]" } else { '' }
 $diff = @($now.Keys | Where-Object {
     if ($now[$_] -eq 'not-found' -and (-not $old[$_] -or $old[$_] -eq 'not-found' -or $readFile -eq $baseFile)) { $false }
     else { $old[$_] -ne $now[$_] }
 } | ForEach-Object { "$_ $(if ($old[$_]) { $old[$_] } else { '?' }) -> $($now[$_])" })
-if ($diff.Count) { Write-Output ("TOOLS: CHANGED " + ($diff -join '; ') + " (tell the user and continue; re-check only when the user asks)" + $hookSuffix) }
-else { Write-Output ("TOOLS: OK" + $hookSuffix) }
+if ($diff.Count) { Write-Output ("TOOLS: CHANGED " + ($diff -join '; ') + " (tell the user and continue; re-check only when the user asks)" + $hookSuffix + $defaultSuffix) }
+else { Write-Output ("TOOLS: OK" + $hookSuffix + $defaultSuffix) }
 exit 0

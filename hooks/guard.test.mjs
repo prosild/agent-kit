@@ -506,6 +506,29 @@ const cases = [
   ['ALLOW', 'Go *credentials*.go Glob 검색 허용', { tool_name: 'Glob', tool_input: { pattern: '**/*credentials*.go' } }],
   ['ALLOW', 'Rust *credentials*.rs Grep 검색 허용', { tool_name: 'Grep', tool_input: { pattern: 'fn ', glob: '*credentials*.rs' } }],
   ['ALLOW', 'AGY 하위 세션: -i 뒤에 --add-dir을 붙여도 정상 허용', bash('hc run --bg --name sub-t01-review-1 --cwd C:/p -- agy.exe --model m --mode plan --sandbox -i "Read C:/p/handoff/sub-t01-review-1.md and follow it." --add-dir C:/docs')],
+  // ---- 2026-12-01 3사 독립 검토 반영 (Codex Astra 6.2 · Claude Opus 5.5 · Antigravity Carbon) ----
+  ['BLOCK', '작업자 세션: 부모 터미널에서 에이전트가 종료되어 일반 셸만 남은 경우 hc send 차단', bash('hc send t97 "T03 완료"'), '상위 에이전트가 없어', 'worker-shell-parent'],
+  ['BLOCK', '설계자 세션: 따옴표 감싼 hc send "--force" 우회 차단', bash('hc send "--force" agy-by-foreground "y"'), '--force'],
+  ['BLOCK', '작업자 세션: 따옴표 감싼 hc send \'--wait\' 부모 전송 차단', bash("hc send '--wait' t95 \"T01 완료\""), '--wait', 'worker-caller'],
+  ['BLOCK', '작업자 세션: 대상 뒤에 둔 따옴표 "--wait" 플래그도 차단', bash('hc send t95 "T01 완료" "--wait"'), '--wait', 'worker-caller'],
+  ['ALLOW', '작업자 세션: 메시지 본문 안의 "--wait 없이" 문구는 오탐 없음', bash('hc send t95 "T01 완료(--wait 없이 보고)"'), '', 'worker-caller'],
+  ['BLOCK', '작업자 세션: powershell -Command 중첩 hc send --wait 우회 차단', ps('powershell -Command "hc send --wait t95 \'T01 완료\'"'), '--wait', 'worker-caller'],
+  ['BLOCK', 'env -i 래퍼 옵션 뒤 claude 우회 플래그 차단', bash('env -i claude --dangerously-skip-permissions "do it"'), '우회 플래그'],
+  ['BLOCK', 'env -u VAR 뒤 비밀 파일 열람 차단', bash('env -u FOO cat .env'), '비밀 파일'],
+  ['BLOCK', 'sudo -u root 뒤 .git 삭제 차단', bash('sudo -u root rm -rf .git', R + '/repo'), '.git'],
+  ['BLOCK', 'env -S 문자열 분해 우회 플래그 차단', bash('env -S "claude --bare \'do it\'"'), '우회 플래그'],
+  ['BLOCK', 'hc run ... env -S "agy --mode auto ..." 우회 차단', bash('hc run --bg --name sub-p-t01-research-1 --cwd C:/p \'--\' env -S "agy --mode auto -i \'Read C:/p/handoff/sub-p-t01-research-1.md and follow it.\'"'), '--mode auto'],
+  ['ALLOW', '하위 세션: command -v claude 경로 조회는 실행이 아니므로 허용', bash('command -v claude'), '', 'sub-rev-caller'],
+  ['BLOCK', 'CLAUDE_CODE_SIMPLE=1 환경 변수 우회 차단', bash('CLAUDE_CODE_SIMPLE=1 claude -p "hi"'), 'CLAUDE_CODE_SIMPLE'],
+  ['BLOCK', 'PowerShell $env:CLAUDE_CODE_SAFE_MODE="1" 우회 차단', ps('$env:CLAUDE_CODE_SAFE_MODE="1"; claude -p "hi"'), 'CLAUDE_CODE_SAFE_MODE'],
+  ['ALLOW', '커밋 메시지의 CLAUDE_CODE_SIMPLE=1 언급은 오탐 없음', bash('git commit -m "docs: CLAUDE_CODE_SIMPLE=1 차단"')],
+  ['BLOCK', 'Claude --setting-sources "" 빈 문자열 우회 차단', bash('claude --setting-sources "" "do it"'), '우회 플래그'],
+  ['DENY', 'AGY Lazy MCP(call_mcp_tool browser_navigate): 쿼리·해시 붙은 file:// .env 차단', agy('call_mcp_tool', { ServerName: 'aleph-browser', ToolName: 'browser_navigate', Arguments: { url: 'file:///C:/p/.env?x=1#L2' } })],
+  ['DENY', 'AGY Lazy MCP(call_mcp_tool browser_file_upload): 비밀 파일 업로드 차단', agy('call_mcp_tool', { ServerName: 'aleph-browser', ToolName: 'browser_file_upload', Arguments: { paths: ['C:/p/.env'] } })],
+  ['DENY', 'AGY read_resource: file:// 비밀 파일 접근 차단', agy('read_resource', { ServerName: 'fs', Uri: 'file:///C:/p/.env' })],
+  ['DENY', 'AGY 조사 하위 세션: BypassSandbox: true 실행 차단', agy('run_command', { CommandLine: 'dir', BypassSandbox: true }, RES), 'BypassSandbox'],
+  ['DENY', 'AGY 조사 하위 세션(agySub): 설계자 소유 SPEC.md 수정 차단', { toolCall: { name: 'write_file', args: { Path: KITPROJ + '/SPEC.md', Content: 'x' } }, cwd: KITPROJ, lastUserInput: RES }, '설계자 소유'],
+  ['DENY', 'AGY 조사 하위 세션(agySub): 검토 보고서 대리 작성 차단', agy('write_file', { Path: 'C:/p/handoff/sub-t01-review-1-report.md', Content: 'x' }, RES)],
 ];
 // Every case runs with a global Git config that says submission=direct, so the repos without a local policy above
 // (repo, repo-wt, C:/p) also show that the guard never falls back to global config.
@@ -529,6 +552,11 @@ const mockHc = `data:text/javascript,${encodeURIComponent(`
     'worker-child': { argv: ['claude.exe'], parent: 'worker-caller', status: { app: 'claude-code', state: 'blocked' } },
     'sub-rev-caller': { name: 'sub-demo-t01-review-1', argv: ['codex.exe'], status: { state: 'working' } },
     'worker-caller': { address: 'worker-caller', name: 'task-demo-t01', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
+    'worker-2': { address: 'worker-2', name: 'task-demo-t02', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
+    'worker-3': { address: 'worker-3', name: 'task-demo-t03', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
+    'worker-4': { address: 'worker-4', name: 'task-demo-t04', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
+    't97': { address: 't97', argv: ['powershell.exe'], foreground: { name: 'powershell.exe' } },
+    'worker-shell-parent': { address: 'worker-shell-parent', name: 'task-demo-t05', parent: 't97', argv: ['claude.exe'], status: { state: 'working' } },
     'worker-blocked-parent': { address: 'worker-blocked-parent', name: 'task-demo-t02', parent: 't96', argv: ['claude.exe'], status: { state: 'working' } },
     'invalid-facts': { argv: 'agy.exe', foreground: { name: 42 }, status: { app: {} } },
   };
@@ -626,20 +654,37 @@ const agyLaunch = (stem) => bash(`hc run --bg --name ${stem} --cwd C:/p -- agy.e
     runGuard(bash('hc keys task-t01 enter'), { rateFile: rf, nowMs: T0 + 20_000 + i * 1000 });
   }
   checkRate('루프 방지: 같은 대상 2분 내 11번째 hc keys 차단', 'BLOCK', bash('hc keys task-t01 enter'), { rateFile: rf, nowMs: T0 + 35_000 }, '2분 내 10회');
+  const rfParallel = join(TMP, 'rate-parallel-workers.json');
+  for (const [idx, wid] of ['worker-caller', 'worker-2', 'worker-3', 'worker-4'].entries()) {
+    checkRate(`루프 방지: 병렬 작업자 ${idx + 1}의 부모(t95) 완료 보고는 서로 간섭 없이 허용`, 'ALLOW', bash(`hc send t95 "완료 ${idx + 1}"`), { callerId: wid, rateFile: rfParallel, nowMs: T0 + idx * 1000 });
+  }
+  const rfChain = join(TMP, 'rate-chain.json');
+  checkRate('루프 방지: 한 줄에 체이닝한 hc send 4연타도 twin으로 누락되지 않고 차단', 'BLOCK', bash('hc send task-t01 "1" && hc send task-t01 "2" && hc send task-t01 "3" && hc send task-t01 "4"'), { rateFile: rfChain, nowMs: T0 }, '1분 내 3회');
+  const rfClaudeSub = join(TMP, 'rate-claude-sub.json');
+  for (let i = 1; i <= 3; i++) {
+    runGuard(bash(`claude -p --permission-mode dontAsk -- "Read handoff/sub-p-t09-review-1.md and follow it."`), { rateFile: rfClaudeSub, nowMs: T0 + i * 1000 });
+  }
+  checkRate('루프 방지: claude -p 동일 하위 세션 스템 4회차 차단', 'BLOCK', bash(`claude -p --permission-mode dontAsk -- "Read handoff/sub-p-t09-review-1.md and follow it."`), { rateFile: rfClaudeSub, nowMs: T0 + 5000 }, '같은 이름');
 }
 // 5) 헤드리스 검토 정합성 + callerInfo 우선순위 + 일반 편집 지연 호출(0 hc spawn) + cmd /d /c 언래핑
 {
   checkRate('헤드리스 검토: claude -p 에서 -review-5 상한 차단', 'BLOCK', bash(`claude -p --permission-mode dontAsk -- "Read handoff/sub-p-t01-review-5.md and follow it."`), { rateFile: 'off' }, '상한(4');
   checkRate('헤드리스 검토: codex exec 에서 -review-5 상한 차단', 'BLOCK', bash(`codex exec "Read C:/p/handoff/sub-p-t01-review-5.md and follow it."`), { rateFile: 'off' }, '상한(4');
   checkRate('헤드리스 검토: claude -p 에서 -review-4 까지는 허용', 'ALLOW', bash(`claude -p --permission-mode dontAsk -- "Read handoff/sub-p-t01-review-4.md and follow it."`), { rateFile: 'off' });
-  checkRate('헤드리스 검토: 직행 agy -p 하위 세션에 --mode plan 누락 시 차단', 'BLOCK', bash(`agy.exe -p --sandbox "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' }, '--mode plan으로 띄운다');
+  checkRate('헤드리스 검토: 직행 agy -p 하위 세션에 --mode 누락 시 차단', 'BLOCK', bash(`agy.exe -p --sandbox "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' }, '--mode plan');
   checkRate('헤드리스 검토: 직행 agy -p --mode plan 하위 세션 허용', 'ALLOW', bash(`agy.exe -p --mode plan --sandbox "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' });
+  checkRate('헤드리스 검토: 직행 agy -p --mode accept-edits (--sandbox + --settings) 표준 형식 허용', 'ALLOW', bash(`agy.exe --model m --mode accept-edits --sandbox --disable-slash-commands --settings "C:/p/handoff/sub-p-t01-review-1/settings.json" --log-file "C:/p/handoff/sub-p-t01-review-1.log" -p "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' });
+  checkRate('헤드리스 검토: 직행 agy -p --mode accept-edits 에 --settings 누락 시 차단', 'BLOCK', bash(`agy.exe --model m --mode accept-edits --sandbox -p "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' }, '--mode plan');
+  checkRate('대화형 하위 세션: hc run agy -i 는 --mode accept-edits 차단(--mode plan 유지)', 'BLOCK', bash(`hc run --bg --name sub-p-t01-research-1 --cwd C:/p -- agy.exe --mode accept-edits --sandbox --settings "C:/p/s.json" -i "Read C:/p/handoff/sub-p-t01-research-1.md and follow it."`), { rateFile: 'off' }, '--mode plan');
   checkRate('헤드리스 검토: 프롬프트를 -p 바로 뒤에 둔 형식(agy ... -p "<프롬프트>") 허용', 'ALLOW', bash(`agy.exe --model m --mode plan --sandbox --settings "C:/p/handoff/sub-p-t01-review-1/settings.json" -p "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' });
-  checkRate('헤드리스 검토: 프롬프트를 -p 바로 뒤에 둔 형식도 --mode plan 누락 시 차단', 'BLOCK', bash(`agy.exe --model m --sandbox -p "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' }, '--mode plan으로 띄운다');
+  checkRate('헤드리스 검토: 프롬프트를 -p 바로 뒤에 둔 형식도 --mode 누락 시 차단', 'BLOCK', bash(`agy.exe --model m --sandbox -p "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' }, '--mode plan');
   checkRate('헤드리스 검토: 프롬프트를 -p 바로 뒤에 둔 형식도 5회차 검토는 차단', 'BLOCK', bash(`agy.exe --model m --mode plan --sandbox -p "Read C:/p/handoff/sub-p-t01-review-5.md and follow it."`), { rateFile: 'off' }, '상한');
   checkRate('역할 우선순위: 부모가 worker 터미널이어도 AGENTKIT_ROLE=sub-... 자식은 하위 세션으로 verify.ps1 차단', 'BLOCK', bash('powershell -File C:/kit/verify.ps1 -Id T01'), { callerId: 'worker-caller', roleEnvOverride: 'sub-demo-t01-review-1' }, '하위 세션(sub-demo-t01-review-1)');
   checkRate('역할 상승 방지: worker 터미널이 AGENTKIT_ROLE=designer를 줘도 -Accept는 계속 차단', 'BLOCK', bash('powershell -File C:/kit/verify.ps1 -Id T01 -Accept'), { callerId: 'worker-caller', roleEnvOverride: 'designer' }, '설계자 전용');
   checkRate('하위 세션 재귀 스폰 차단: sub-* 세션에서 다른 claude -p 실행 차단', 'BLOCK', bash(`claude -p "do work"`), { callerId: 'manual-sub' }, '다른 에이전트 CLI');
+  checkRate('하위 세션 자기 도움말 허용: codex exec --help 허용', 'ALLOW', bash(`codex exec --help`), { callerId: 'manual-sub' });
+  checkRate('하위 세션 자기 도움말 허용: agy conversations clean --help 허용', 'ALLOW', bash(`agy conversations clean --help`), { callerId: 'manual-sub' });
+  checkRate('하위 세션 우회 차단: claude -p --help (-p 인자로 실행될 수 있음) 차단', 'BLOCK', bash(`claude -p --help`), { callerId: 'manual-sub' }, '다른 에이전트 CLI');
   checkRate('중첩 cmd /d /c 언래핑: git push --no-verify 차단', 'BLOCK', bash(`cmd /d /c "git push --no-verify -u origin feat"`, R + '/repo-wt'), { rateFile: 'off' }, '--no-verify');
   checkRate('중첩 cmd /s /c 언래핑: 비밀 파일 열람 차단', 'BLOCK', bash(`cmd.exe /s /c "type C:/p/.env"`), { rateFile: 'off' }, '비밀 파일');
   const hcLog = join(TMP, 'hc-spawn-count.log');

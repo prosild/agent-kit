@@ -83,7 +83,8 @@
 | `templates/agent-roles/REVIEWER.md` | 빈틈 검토, 완료 전 검토, 조사 | 검토자·조사 |
 | `templates/handoff/_TEMPLATE.md` | 작업 하나의 스펙(인계) 양식 | 설계자가 채운다 |
 | `skills/agent-delegate` | 다른 세션에 일을 맡기는 방법(헤드리스 검토·조사, 작업자 실행 `worker.md`) | 설계자·작업자 |
-| `RUNBOOK.md` | 도구 경로, hc·agy 요령, 확인된 제약, 에이전트 카탈로그, 반복 실패 시 하네스 수정(15절) | 막혔을 때 해당 절만 |
+| `tools/` | AI 도구별 전용 명세(`claude.md`·`codex.md`·`antigravity.md` — 플래그·권한·쿼터·저장 경로, 80줄 이내) | 해당 도구를 쓰거나 갱신할 때만 |
+| `RUNBOOK.md` | 공통 운영 요령(검증·hc·worktree·훅·에이전트 카탈로그·반복 실패 시 하네스 수정 15절) | 막혔을 때 해당 절만 |
 | `.claude-plugin/`, `hooks/hooks.json`, `.codex-plugin/`, `.agents/plugins/`, `.antigravity-plugin/`, `hooks.json` | 도구별 플러그인 매니페스트와 플러그인용 훅 등록 파일(이 저장소가 곧 플러그인 하나) | 각 도구의 플러그인 설치 명령 |
 | `install.ps1` | 스킬 3종 연결과 `guard.mjs` 훅 병합 등록(`-Tools <claude,codex,agy>`로 도구 선택, `-Uninstall` 지원) | 사용자 (최초 1회) |
 | `init.ps1`, `git-exclude.txt` | 템플릿 복사(경로 갱신 포함), Git 제외(`-TrackSpec` 선택 가능)와 `pre-push` 설치 | 설계자·작업자가 실행 |

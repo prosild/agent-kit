@@ -27,40 +27,40 @@
 - 화면은 정체 근거(blocked·error, done인데 보고 없음, 명시적 오류)가 있을 때와 timeout 확인 때만 `hc read <터미널 이름·주소> --lines 0`으로 한 번 읽는다. **상위 AI가 화면을 읽고 `hc keys <대상> enter`로 승인 창을 대리 클릭하지 않는다**(권한 확대 승인 창은 사용자에게 알린다).
 
 ## 3. hc 보고·전송·이름 규칙
-- `hc run --name`은 소문자 영문·숫자·`-`·`_` 1~32자만 받는다(점 `.`과 대문자는 거부된다). 이름은 PC 전체에서 유일해야 하므로 프로젝트 약칭 `<p>`와 소문자 작업 ID를 넣는다: 작업자 `task-<p>-<id>`, 대화형 조사 `sub-<p>-<id>-research-<n>`. `<p>`는 `AGENTS.md`의 `hc 이름 약칭`이다(`init.ps1`이 자동 생성). `hc run`에는 `--env` 옵션이 없고(`hc exec` 전용) `--name`과 초기 프롬프트로 역할이 자동 식별되므로 `--env`나 `env` 래퍼를 붙이지 않는다(`AGENTKIT_ROLE`은 헤드리스 실행과 `manual` 수동 터미널 전용).
-- 대화형 작업자에 후속 지시를 보낼 때는 `hc send --wait <대상> "<내용>"`을 써서 전송과 해당 턴 종료 대기를 한 번에 처리한다(`hc send`는 자동으로 Enter를 입력하므로 확인 없이 `hc keys enter`를 추가로 누르지 않는다). 반대로 작업자가 자기를 띄운 부모(설계자) 터미널에 완료·막힘을 알릴 때는 상세 내용을 `handoff/<ID>-report.md`에 먼저 쓴 뒤 `--wait` 없이 `hc send <부모 주소> "<한 줄 요약과 보고 파일 경로>"`만 보내고 턴을 끝낸다.
-- 프롬프트·작업 인계·자료 발췌에서 요청·배정·실행한 사람, 모델, 세션 ID, 별칭을 생략한다. 실행 인자·이름은 ASCII로 쓰고 한글 지시는 파일에 적어 경로를 넘긴다.
-- Claude의 `--add-dir`는 가변 인자이므로 프롬프트 앞에 `'--'`를 둔다. 실행 명령의 `--`는 작은따옴표 `'--'`로 감싼다(Codex PowerShell 파서 호환).
+- `hc run --name`은 소문자 영문·숫자·`-`·`_` 1~32자만 받는다(점 `.`과 대문자는 거부된다). 이름은 PC 전체에서 유일해야 하므로 프로젝트 약칭 `<p>`와 소문자 작업 ID를 넣는다: 작업자 `task-<p>-<id>`, 대화형 조사 `sub-<p>-<id>-research-<n>`. `<p>`는 `AGENTS.md`의 `hc 이름 약칭`이다(`init.ps1`이 자동 생성). `hc run`에는 `--env` 옵션이 없고(`hc exec` 전용) `--name`으로 역할이 자동 식별되므로 `--env`나 `env` 래퍼를 붙이지 않는다(`AGENTKIT_ROLE`은 헤드리스 실행과 `manual` 수동 터미널 전용).
+- 대화형 작업자에 후속 지시를 보낼 때는 `hc send --wait <대상> "<내용>"`을 써서 전송과 해당 턴 종료 대기를 한 번에 처리한다(`hc send`는 자동으로 Enter를 입력하므로 확인 없이 `hc keys enter`를 추가로 누르지 않는다). 반대로 작업자가 자기를 띄운 부모(설계자) 터미널에 완료·막힘을 알릴 때는 상세 내용을 `handoff/<ID>-report.md`에 먼저 쓴 뒤 `--wait` 없이 `hc send <부모 주소> "<한 줄 요약과 보고 파일 경로>"`만 보내고 턴을 끝낸다(부모 터미널에서 상위 에이전트가 종료되어 일반 셸만 남았으면 가드가 차단하므로 보고 파일에만 남긴다).
+- 프롬프트·작업 인계·자료 발췌에서 요청·배정·실행한 사람, 모델, 세션 ID, 별칭을 생략한다. 실행 인자·이름은 ASCII로 쓰고 한글 지시는 파일에 적어 경로를 넘긴다. 실행 명령의 `--`는 작은따옴표 `'--'`로 감싼다(Claude 가변 인자 분리 및 Codex PowerShell 파서 호환).
+- 무한 루프·폭주 방지(`guard.mjs` 기록 파일: Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`, 최근 60분 보관): 같은 이름 하위 세션 실행 10분 3회 초과·전체 `hc run` 10분 12회 초과, 발신자-대상 쌍 기준 동일 `hc send` 10분 3회째·단기 `hc send` 1분 3회/10분 8회 초과, 같은 대상 `hc keys` 2분 10회 초과 차단.
 
-## 4. Antigravity 실행
-- 단발성 검토·읽기 조사는 `agy --model <모델> --mode plan --sandbox --disable-slash-commands --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" -p "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`으로 비대화형 실행한다(`-p`는 바로 뒤 인자를 프롬프트로 받는다. 다른 옵션을 `-p` 뒤에 두면 그 옵션이 프롬프트로 읽혀 즉시 실패한다).
-- 브라우저 조작이 필요한 대화형 조사만 `hc run --bg ... agy --mode plan --sandbox -i ...`로 띄우고, 작업자(`task-<p>-<id>`)만 `--mode auto`를 쓴다(그 밖의 `auto` 실행은 `guard.mjs`가 차단).
-- `plan` 세션의 허용·거부는 `--settings <파일>`(UTF-8, BOM 없음)로 그 세션에만 준다. **`read_file(*)` 같은 전역 와일드카드는 쓰지 않고** `read_file(<프로젝트 폴더>)`, `read_file(<agent-kit>/templates/agent-roles)`처럼 필요한 폴더 경로만 명시한다.
-- Windows에서 Antigravity 터미널 샌드박스(`--sandbox`)는 Herdr 로컬 파이프(`os error 5`)와 외부 네트워크를 차단하므로, Antigravity 설계자·작업자가 `hc`·`git push`·`gh`를 호출할 때는 처음부터 샌드박스 밖(`BypassSandbox: true`)으로 실행한다.
-- 무한 루프·폭주 방지(`guard.mjs` 기록 파일: Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`, 최근 60분 보관): 같은 이름 하위 세션 실행 10분 3회 초과·전체 `hc run` 10분 12회 초과, 같은 대상 동일 `hc send` 10분 3회째·단기 `hc send` 1분 3회/10분 8회 초과, 같은 대상 `hc keys` 2분 10회 초과 차단.
+## 4. Antigravity 실행 (상세·모델·쿼터 전략은 `tools/antigravity.md`)
+- 단발성 검토·읽기 조사는 `$null | agy --model <모델> --mode accept-edits --sandbox --disable-slash-commands --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" --log-file "<프로젝트 폴더>/handoff/<stem>.log" -p "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`(POSIX `< /dev/null`)로 비대화형 실행한다(`-p`는 바로 뒤 인자를 프롬프트로 받는다).
+- 브라우저 조작이 필요한 대화형 조사만 `hc run --bg ... agy --mode plan --sandbox -i ...`로 띄우고, 작업자(`task-<p>-<id>`)만 `--mode auto --sandbox`를 쓴다(그 밖의 `auto` 실행은 `guard.mjs`가 차단; `--agent` 커스텀 에이전트는 `4.00×` 쿼터 배수가 붙으므로 쓰지 않는다).
+- 하위 세션의 허용·거부는 `--settings <파일>`(UTF-8, BOM 없음)로 그 세션에만 준다. **`read_file(*)` 전역 와일드카드는 쓰지 않고** 필요한 폴더 경로만 명시한다(`write_file` 규칙이 `edit_file`까지 포괄함).
+- Windows 터미널 샌드박스(`--sandbox`)는 Herdr 로컬 파이프(`os error 5`)·원격 네트워크·`pnpm` 패키지 설치를 차단하므로, 해당 단일 명령만 `BypassSandbox: true`로 실행한다.
 
 ## 5. 병렬 Git 작업 (worktree)
 - 병렬 작업은 저장소 루트의 `.worktrees/<소문자 id>`로 격리한다.
-- **기동 전 선행 생성**: 작업자가 메인 루트 파일을 실수로 건드리지 않도록, 작업자를 띄우기 전에 저장소 루트에서 `git worktree add .worktrees/<소문자 id> -b <브랜치>`로 worktree를 먼저 만들고 작업자를 처음부터 `--cwd <worktree 경로>`에서 시작한다(또는 도구의 네이티브 `--worktree` 격리와 맞춘다).
-- `-TrackSpec`이 아닌 저장소에서는 지침·인계·보고·`handoff/<ID>/`·`SPEC.md`·`SESSION_HANDOFF.md`가 메인 프로젝트 폴더에 있으므로, 검증·대조에는 `-Project <프로젝트 폴더> -Repo <worktree 폴더>`를 함께 쓴다. 통합(merge) 확인 뒤 `git worktree remove .worktrees/<소문자 id>`로 정리한다.
+- **기동 전 선행 생성**: 작업자가 메인 루트 파일을 실수로 건드리지 않도록, 작업자를 띄우기 전에 저장소 루트에서 `git worktree add .worktrees/<소문자 id> -b <브랜치>`로 worktree를 먼저 만들고 작업자를 처음부터 `--cwd <worktree 경로>`에서 시작한다(도구 네이티브 `--worktree`는 브랜치·경로 규칙이 달라 쓰지 않는다).
+- `-TrackSpec`이 아닌 저장소에서는 지침·인계·보고·`handoff/<ID>/`·`SPEC.md`·`SESSION_HANDOFF.md`가 메인 프로젝트 폴더에 있으므로, 검증·대조에는 `-Project <프로젝트 폴더> -Repo <worktree 폴더>`를 함께 쓴다(Claude·Antigravity 작업자는 `--add-dir "<프로젝트 폴더>"` 추가). 통합(merge) 확인 뒤 `git worktree remove .worktrees/<소문자 id>`로 정리한다.
 
 ## 6. Herdr
 - 패널에는 설계자와 대화형 작업자만 띄운다. 사용자의 스페이스·탭·세션을 닫지 않고, 사용자 터미널에 명령을 보내지 않는다.
 
-## 7. 확인된 제약
-- Codex를 `hc run`으로 대화형 기동할 때는 `--no-daemon`이 필요하다(없으면 공유 데몬에서 실행되어 `hc` 자식 추적이 끊긴다; 단발성 검토는 `codex exec` 사용 가능).
-- `codex exec`는 Git 저장소 밖 폴더에서 실행을 거부한다. 비Git 프로젝트의 Codex 검토에는 `--skip-git-repo-check`를 더한다.
-- Antigravity는 전역 `~/.gemini/config/hooks.json`·`skills.json`(및 `~/.agents/skills`, 이름 충돌 시 `~/.gemini` 우선)과 프로젝트 `.agents/` 설정을 읽으며, 규칙 파일로 `AGENTS.md`와 `GEMINI.md`를 모두 자동 발견한다(`AGENTS.md` 단일 파일만 두어 중복 로드를 피한다).
+## 7. 도구별 전용 명세 및 핵심 제약 (`tools/*.md`)
+도구마다 다른 CLI 플래그·권한 문법·모델/쿼터 정책·세션 저장 구조는 각각 전용 레퍼런스에서 단일 진실 공급원(SSOT)으로 관리하며, 작업 시 **배정된 대상 도구의 문서만** 필요할 때 읽는다:
+- Claude Code: `<agent-kit>/tools/claude.md` (`--allowedTools`, `CLAUDE.md`의 `@AGENTS.md` 가림 우회, 플러그인 vs `settings.json`)
+- OpenAI Codex: `<agent-kit>/tools/codex.md` (`hc run` 시 `--no-daemon`, `cell_review` 프로필, 비Git `--skip-git-repo-check`, `/hooks` 신뢰)
+- Google Antigravity: `<agent-kit>/tools/antigravity.md` (`-p --mode accept-edits`, 통합 Gemini 쿼터 풀·`Orchestrator` 배정, `--agent` 4× 회피, Windows 샌드박스 예외)
 
 ## 9. 훅
 - 훅은 실수를 막는 장치이지 보안 경계가 아니다. 실제 강제는 브랜치 보호, 토큰 범위, CLI 네이티브 샌드박스·권한 프로필로 한다. `guard.mjs`는 자기 오류나 시간 초과 때 차단하지 않고 통과시킨다.
 - `guard.mjs`가 막는 것(경로 검사는 같은 명령 안의 `cd`·`Set-Location` 뒤 상대 경로와 `curl -o`·`Invoke-WebRequest -OutFile` 저장 경로까지 따라간다):
-  - 비밀 파일 열람·편집(`.env` 계열[`.env.example`·`.env.test`·`.env.ci` 제외], 개인키·인증서·키스토어, SSH 키, 클라우드 ADC, 셸 히스토리, `.pypirc`, `.tfstate`, 인라인 Node/Python/PowerShell/`.NET` 스크립트 및 브라우저 `file://` 포함)
+  - 비밀 파일 열람·편집(`.env` 계열[`.env.example`·`.env.test`·`.env.ci` 제외], 개인키·인증서·키스토어, SSH 키, 클라우드 ADC, 셸 히스토리, `.pypirc`, `.tfstate`, 인라인 Node/Python/PowerShell/`.NET` 스크립트 및 브라우저·Lazy MCP `call_mcp_tool`·`read_resource`의 `file://`/파일 업로드 포함)
   - 테스트 계정·쿠키(`*test-accounts*.json`·`*cookies.txt`·`*.cookies`·`*storage-state*.json`) 열람·복사·기존 파일 덮어쓰기 및 `curl -v`/`-i`/`--trace` 헤더 평문 덤프
   - 저장소 정책이 막는 `git push`(`agentkit.*` 설정이 하나도 없는, 키트로 설정한 적 없는 저장소에는 push 규칙을 적용하지 않는다)와 `pre-push` 우회(`--no-verify`, `core.hooksPath`, `GIT_CONFIG_*`, `send-pack`), `git config agentkit.*` 직접 변조, 작업자의 `--match-head-commit` 없는 `gh pr merge`
-  - 권한·훅 우회 플래그(`--dangerously-*`, `bypassPermissions`, `--bare`, `--safe-mode`, `--restricted`, user 없는 `--setting-sources`, `-a never`, `danger-full-access`, Codex `features.hooks=false`·`--disable hooks`·`--ignore-user-config`·`--ignore-rules`, `--settings`의 `disableAllHooks` 등)
+  - 권한·훅 우회 플래그·환경변수(`--dangerously-*`, `bypassPermissions`, `--bare`[`CLAUDE_CODE_SIMPLE=1`], `--safe-mode`[`CLAUDE_CODE_SAFE_MODE=1`], `--restricted`, user 없거나 빈 `--setting-sources`, `-a never`, `danger-full-access`, Codex `features.[codex_]hooks=false`·`--disable [codex_]hooks`·`--ignore-user-config`·`--ignore-rules`, `--settings`의 `disableAllHooks`, `env -i/-u/-S`·`sudo` 래퍼 포함)
   - `.git/hooks`·`.git/config`·`.git` 삭제, `handoff/<ID>/`의 승인·수락·검증 증거(상위 폴더 삭제 포함) 직접 변경, 일반 세션의 `agent-kit/**` 및 전역·로컬 에이전트 설정(`.claude/`·`.mcp.json`·`.codex/`·`.gemini/`·`.agents/`·`.agent/`·`_agents/`·`hc-rate.json`) 변경, 훅 비활성화(`"enabled": false`, `"disableAllHooks": true`)
-  - 하위 세션(`sub-*` 및 AGY `conversationId` 유지 스코프)의 `hc` 제어(`hc exec` 포함)·서브에이전트/워크플로 증식·`verify.ps1`·`init.ps1` 실행, 작업자 세션의 타 작업자 실행·`-Prepare`/`-Accept`/`-Cancel`(중첩 `powershell -Command` 포함)·정책 변경·타 터미널 제어(자기를 띄운 부모 터미널로 보고를 알리는 `--wait` 없는 `hc send`와 직계 자식 터미널 제어만 허용).
+  - 하위 세션(`sub-*` 및 AGY `conversationId` 유지 스코프)의 `hc` 제어(`hc exec` 포함)·서브에이전트/워크플로 증식·`BypassSandbox`·`verify.ps1`·`init.ps1` 실행(자신 CLI의 `--help`·`models`·`changelog` 읽기 조회만 허용), 작업자 세션의 타 작업자 실행·`-Prepare`/`-Accept`/`-Cancel`(중첩 `powershell -Command` 포함)·정책 변경·타 터미널 제어(상위 에이전트가 살아 있는 직계 부모 터미널로 보내는 `--wait` 없는 `hc send`와 직계 자식 제어만 허용).
   - 작업자·하위 세션의 설계자 소유 지침 파일(키트 프로젝트 루트의 `AGENTS.md`·`SPEC.md`·`SESSION_HANDOFF.md`·`agent-roles/`) 변경, 작업자의 검토 보고서(`handoff/sub-…-review-<n>-report.md`) 작성, 다른 검토의 보고서 작성.
   - 대리 승인: 승인 대기(`blocked`) 중인 터미널에 보내는 `hc keys`·`hc send` 및 `hc send --force`(거부하는 `esc`·`ctrl+c`만 허용).
 - 제출·호출 정책 설정: `init.ps1 -GitSetup -Target <저장소 루트> -Submission <pr|direct|local> [-ProtectedBranches <CSV>] [-Base <ref>] [-CrossAgentMode <auto|manual>] [-MaxVerifyFailures <int>] [-ProjectRoot <상위 폴더>] [-TrackSpec]`.
@@ -77,21 +77,21 @@
 - **`AGENTS.md`가 읽히지 않는 경우**(2026-11-25~26 실측): Claude는 작업 폴더나 그 상위 폴더에 `CLAUDE.md`·`CLAUDE.local.md`가 있으면 `AGENTS.md`를 읽지 않는다(그 파일에 `@AGENTS.md` 한 줄을 넣는다. `init.ps1`이 찾아서 경고한다). Claude·Codex는 지침이 Git에서 제외된 프로젝트의 worktree(`.worktrees/<id>`)에서 시작하면 메인 폴더의 `AGENTS.md`를 읽지 않는다. 그래서 인계 양식 첫 줄과 검토 작업 파일의 `역할 지침` 줄이 지침 경로를 직접 가리킨다.
 - 아래 표의 `확인`은 `probes/results.md`에 실행 기록이 있는 조합이고 날짜는 가장 최근 기록이다. `기록 없음`은 안 된다는 뜻이 아니라 시험 기록이 없다는 뜻이다.
 
-| 에이전트 | 자동으로 읽는 파일 | 설계자 | 작업자 | 검토자·조사 | guard 훅 | 스킬 등록 |
+| 에이전트 | 전용 명세 | 설계자 | 작업자 | 검토자·조사 | guard 훅 | 스킬 등록 |
 |---|---|---|---|---|---|---|
-| Codex | `AGENTS.md` | 확인(2026-11-18, `codex --no-daemon`) | 확인(2026-11-14, 대화형 `--no-daemon`) | 확인(2026-11-25, `codex exec` 비대화형 `cell_review` 읽기 전용 + `handoff/<stem>` 쓰기 허용) | `~/.codex/hooks.json` | `~/.agents/skills` 링크 |
-| Claude | `AGENTS.md` (또는 `CLAUDE.md` 계열 파일의 `@AGENTS.md`) | 기록 없음(`claude`) | 확인(2026-11-14, `claude --permission-mode auto` + 로컬 검증/Git `--allowedTools`) | 확인(2026-11-25, `claude -p --permission-mode dontAsk --permission-prompts none --strict-mcp-config --no-session-persistence`) | 플러그인 `hooks/hooks.json` 또는 `~/.claude/settings.json` (`matcher: ".*"`) | 플러그인(제자리) 또는 `~/.claude/skills` 링크 |
-| Antigravity | `AGENTS.md` | 확인(2026-12-01, `agy` · Herdr 상태 보고·자식 제어 확인; Windows `hc` 호출은 `BypassSandbox: true`) | 대화형 기동·상태 보고 확인(`agy --mode auto --sandbox`; `probes/` 점수 시험은 미실시) | 대화형 확인(2026-11-14). 단발성 `agy --mode plan --sandbox --settings ... -p "<프롬프트>"`는 명령 형식만 고쳤고 끝까지 실행은 미확인 | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
+| Codex | `tools/codex.md` | 확인(2026-11-18, `codex --no-daemon`) | 확인(2026-11-14, 대화형 `--no-daemon`) | 확인(2026-11-25·12-01, `codex exec` 비대화형 `cell_review`) | `~/.codex/hooks.json` (`/hooks` 신뢰) | `~/.agents/skills` 링크 |
+| Claude | `tools/claude.md` | 기록 없음(`claude`) | 확인(2026-11-14, `claude --permission-mode auto`) | 확인(2026-11-25·12-01, `$null \| claude -p --permission-mode dontAsk`) | 플러그인 `hooks/hooks.json` 또는 `~/.claude/settings.json` | 플러그인(제자리) 또는 `~/.claude/skills` 링크 |
+| Antigravity | `tools/antigravity.md` | 확인(2026-12-01, `agy` · Herdr 자식 제어·상태 보고 확인) | 대화형 기동·보고 확인(`agy --mode auto --sandbox`; `probes/` 미실시) | 확인(2026-11-14 대화형 · 2026-12-01 단발성 `$null \| agy --mode accept-edits --sandbox --settings ... -p` 완주 확인) | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
 
 ## 13. 테스트 자격증명·브라우저
 - 테스트 계정·쿠키·저장 상태 파일은 `handoff/<ID>/` 안에 새로 만들고 테스트 도구의 인자로만 넘긴다(열람·복사·기존 파일 덮어쓰기 및 `curl -v`/`-i`/`--trace` 헤더 출력은 `guard.mjs`가 차단한다).
 - 작업 수락·제출이 끝나면 테스트 계정·임시 컨테이너·브라우저 저장 상태를 폐기한다. 운영 사이트는 읽기 전용으로만 확인한다.
 
 ## 14. 도구가 업데이트됐을 때
-`check-tools.ps1`이 `tool-versions.txt`와 설치된 버전을 비교하고 훅 설정 무결성을 함께 점검한다. 사용자가 `"도구 업데이트 반영해"`라고 할 때만 아래 순서로 확인한다:
-1. 바뀐 도구의 변경 내역과 `agy --help`·`claude --help`·`codex --help`·`hc --help`(`hc --skill`)를 직접 확인한다(원칙 12).
-2. 키트가 쓰는 옵션·권한·훅 동작과 회귀 테스트 6종을 점검하고, 도구가 새로 네이티브 지원하는 기능으로 키트의 수동 우회를 덜어낼 수 있으면 사용자에게 제안한다(원칙 2).
-3. 끝나면 로컬 머신 기준만 갱신할 때는 `check-tools.ps1 -Accept`(Git 제외 파일 `tool-versions.local.txt` 기록)를 실행하고, 키트 배포판 기준 버전을 올릴 때는 `tool-versions.txt`를 수정해 커밋한다.
+`check-tools.ps1`이 `tool-versions.txt`와 설치된 버전을 비교하고 훅 설정 JSON 무결성·은퇴 모델 ID를 함께 점검한다. 사용자가 `"도구 업데이트 반영해"`라고 할 때만 아래 순서로 확인한다:
+1. **해당 도구의 AI 세션이 자기 영역을 직접 조사**: 바뀐 도구의 에이전트 세션(`claude`·`codex`·`agy`)에 맡겨 자신의 `--help`(서브커맨드 `--help` 포함)·체인지로그·내장 공식 문서와 해당 `tools/<도구>.md`·`SKILL.md`·`guard.mjs`를 직접 대조하게 한다(원칙 12).
+2. 키트가 쓰는 옵션·권한·훅 동작과 `tools/<도구>.md`(80줄 예산·기준 버전 포함)를 갱신하고, 도구가 새로 네이티브 지원하는 기능으로 수동 우회를 덜어낼 수 있으면 사용자에게 제안한다(원칙 2). 이어서 `node test.mjs`(6개 스위트 + `tools/*.md` 버전 동기화 검사)를 통과시킨다.
+3. 끝나면 로컬 머신 기준만 갱신할 때는 `check-tools.ps1 -Accept`(Git 제외 파일 `tool-versions.local.txt` 기록)를 실행하고, 키트 배포판 기준 버전을 올릴 때는 `tool-versions.txt`와 해당 `tools/<도구>.md`의 기준 버전을 함께 수정해 커밋한다.
 
 ## 15. 작업별 맞춤 제약·검증과 반복 실패 시 수정
 - **불변 경계**: 전역 `agent-kit` 원본, `hooks/guard.mjs`, `hooks/pre-push`, 에이전트 권한/훅 설정은 작업 중 절대 수정하지 않는다.

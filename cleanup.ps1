@@ -344,8 +344,16 @@ function Invoke-ListMine {
             while ($exeIdx -lt $argv.Count) {
               $et = [string]$argv[$exeIdx]
               if ($et -eq '--') { $exeIdx++; break }
-              if ($et -match '^-(u|-unset|C|-chdir|S|-split-string)$') { $exeIdx += 2; continue }
-              if ($et -match '^-(i|-ignore-environment|0|-null)$' -or $et -match '^--(unset|chdir|split-string)=') { $exeIdx++; continue }
+              if ($et -cmatch '^-S$' -or $et -match '^--split-string$') {
+                $splitStr = if ($exeIdx + 1 -lt $argv.Count) { ([string]$argv[$exeIdx + 1]).Trim('"', "'") } else { '' }
+                $splitParts = @([regex]::Matches($splitStr, '(?:[^\s"'']+|"[^"]*"|''[^'']*'')+').Value)
+                $before = if ($exeIdx -gt 0) { @($argv[0..($exeIdx - 1)]) } else { @() }
+                $after  = if ($exeIdx + 2 -lt $argv.Count) { @($argv[($exeIdx + 2)..($argv.Count - 1)]) } else { @() }
+                $argv = @($before + $splitParts + $after)
+                continue
+              }
+              if ($et -cmatch '^-[uC]$' -or $et -match '^--(unset|chdir)$') { $exeIdx += 2; continue }
+              if ($et -cmatch '^-[i0]$' -or $et -match '^--(ignore-environment|null)$' -or $et -match '^--(unset|chdir)=') { $exeIdx++; continue }
               if ($et -match '^[A-Za-z_]\w*=') { $exeIdx++; continue }
               break
             }

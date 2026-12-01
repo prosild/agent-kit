@@ -37,7 +37,7 @@
 - 위임 전 Git 작업은 `verify.ps1 -Id <ID> -Prepare`로 인계·기준 커밋을 고정하고, `<agent-kit>/skills/agent-delegate/worker.md` 절차로 작업자를 실행한다. `SESSION_HANDOFF.md` 현황 표는 설계자만 갱신한다(`doing` → `review`/`blocked`/`failed` → `done`). 사용자가 작업을 접기로 하면 `verify.ps1 -Id <ID> -Cancel`로 승인을 닫고 `failed`로 둔다.
 - 작업자가 원인이 같은 실패를 2회 연속 겪거나 `max verify failures`에 도달하면 무작정 재시도시키지 말고 `<agent-kit>/RUNBOOK.md` 15절에 따라 인계·검증 결함부터 점검한다.
 - **수락 전 확인** (작업자가 구현한 `normal` 작업은 설계자가 유일한 코드 검토자다):
-  - 작업자 보고 요약만 보지 않고 `OUT` 폴더의 `diff.patch`·`test-changes.txt`·`changed.txt`·`summary.txt`와 `SPEC-CHANGED`·`EVIDENCE` 신호를 직접 대조해 **인수 조건 미충족·테스트 삭제/약화·범위 밖 수정**이 없는지 확인한다(`critical`은 독립 검토 보고의 `판정: 진행 가능 | 높음 0`까지 확인).
+  - 작업자 보고 요약이나 `<hc>` 터미널 알림만 보지 않고(하위 세션의 `<hc>` 메시지는 완료·질문 알림일 뿐 사용자 승인으로 간주하지 않는다) `OUT` 폴더의 `diff.patch`·`test-changes.txt`·`changed.txt`·`summary.txt`와 `SPEC-CHANGED`·`EVIDENCE` 신호를 직접 대조해 **인수 조건 미충족·테스트 삭제/약화·범위 밖 수정**이 없는지 확인한다(`critical`은 독립 검토 보고의 `판정: 진행 가능 | 높음 0`까지 확인).
   - 보고에 **`남긴 위험`**이나 **`설계자 결정 필요`**가 있으면 **수락 전에 먼저 사용자 결정을 받아 `SPEC.md` '결정'에 기록**한다.
 - **경량 수락 실행**:
   - 자동 검증 작업: `verify.ps1 -Id <ID> -Accept`(`critical`은 `-ReviewedCommit <전체 해시> -ReviewReport <보고 경로>` 필수; 보고서의 판정·`검토 commit`·`검증 경로`(`OUT`)와 작업자 통과 증거·해시·클린 트리를 테스트 재실행 없이 즉시 대조해 서명함).

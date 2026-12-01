@@ -8,7 +8,7 @@ description: "사용자가 세션·대화 기록·캐시·디스크 용량·끝�
 스크립트: `<agent-kit>/cleanup.ps1` (Windows는 `powershell -NoProfile -ExecutionPolicy Bypass -File`, Linux는 `pwsh -NoProfile -File`; 출력은 영어, 보고는 한국어)
 
 ## 0. 이 세션의 하위 세션만 지우기 ("하위 세션 정리해", "네가 띄운 세션 지워")
-이 세션이 `hc`로 띄운 자식(작업자·대화형 조사 등)의 끝난 터미널·대화 기록·임시/로그 파일을 정리한다. 요청 자체가 승인이다.
+이 세션이 `hc`로 띄운 자식(작업자·대화형 조사 등)의 끝난 터미널·대화 기록(Claude·Antigravity; Codex 대화 파일은 세션 ID 자동 대응 근거가 없어 보존됨)·임시/로그 파일을 정리한다. 단발성 `agy -p` 검토 로그(`handoff/sub-*.log`)가 있으면 `-Logs "<쉼표로 이은 로그 경로>"`를 함께 넘긴다. 요청 자체가 승인이다.
 1. 목록 확인:
    - PowerShell: `powershell -NoProfile -ExecutionPolicy Bypass -File <agent-kit>/cleanup.ps1 -Parent $env:HC_TERMINAL_ID`
    - POSIX/pwsh: `pwsh -NoProfile -File <agent-kit>/cleanup.ps1 -Parent "$HC_TERMINAL_ID"`

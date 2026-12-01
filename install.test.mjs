@@ -180,6 +180,38 @@ try {
     assert.match(front, new RegExp(`^name: ${s}$`, 'm'), `skill folder and name must match: ${s}`);
   }
 
+  // 10. check-tools.ps1 hook integrity: Claude plugin-only OK, dual-registration WARN, AGY nested enabled:false WARN, retired defaults WARN
+  const chkHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentkit-chk-'));
+  try {
+    fs.mkdirSync(path.join(chkHome, '.claude'), { recursive: true });
+    fs.mkdirSync(path.join(chkHome, '.gemini', 'config'), { recursive: true });
+    // Claude plugin-only installation (`enabledPlugins: {"agent-kit@agent-kit": true}`) must NOT trigger a missing-guard false WARN
+    fs.writeFileSync(path.join(chkHome, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'agent-kit@agent-kit': true } }));
+    const rPluginOk = runPs1(checkToolsPs1, [], { AGENTKIT_HOME: chkHome });
+    assert.equal(rPluginOk.status, 0);
+    assert.doesNotMatch(rPluginOk.stdout, /hooks: WARN/, `Claude plugin-only should pass hook check: ${rPluginOk.stdout}`);
+
+    // Dual registration + AGY `enabled: false` placed AFTER nested `PreToolUse` braces + retired model ID in defaults
+    fs.writeFileSync(path.join(chkHome, '.claude', 'settings.json'), JSON.stringify({
+      disableAllHooks: true,
+      enabledPlugins: { 'agent-kit@agent-kit': true },
+      hooks: { PreToolUse: [{ matcher: '.*', hooks: [{ type: 'command', command: 'node C:/k/hooks/guard.mjs' }] }] },
+    }));
+    fs.writeFileSync(path.join(chkHome, '.gemini', 'config', 'hooks.json'), JSON.stringify({
+      'agent-kit-guard': { PreToolUse: [{ matcher: '', hooks: [{ type: 'command', command: 'node C:/k/hooks/guard.mjs' }] }], enabled: false },
+    }));
+    const badDef = path.join(chkHome, 'local-defaults.json');
+    fs.writeFileSync(badDef, JSON.stringify({ reviewer: 'Antigravity gemini-4-argon-high' }));
+    const rWarn = runPs1(checkToolsPs1, [], { AGENTKIT_HOME: chkHome, AGENTKIT_DEFAULTS_FILE: badDef });
+    assert.equal(rWarn.status, 0);
+    assert.match(rWarn.stdout, /claude guard\.mjs hook is disabled/);
+    assert.match(rWarn.stdout, /both settings\.json and plugin/);
+    assert.match(rWarn.stdout, /agy guard\.mjs hook is disabled/);
+    assert.match(rWarn.stdout, /retired model ID.*gemini-4-argon-high/);
+  } finally {
+    fs.rmSync(chkHome, { recursive: true, force: true });
+  }
+
   console.log('ALL PASS');
 } finally {
   fs.rmSync(tmpHome, { recursive: true, force: true });

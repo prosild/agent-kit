@@ -15,13 +15,14 @@ const SECRET_DIR = /(^|[\\/])(\.codex[\\/]auth\.json|\.aws[\\/]credentials|\.doc
 // Non-secret env templates, source/doc files, and committed non-local `.env.test` / `.env.ci` defaults.
 const SECRET_OK = /(\.env(\.[\w-]+)*\.(example|sample|template|defaults|dist|schema|md|ts|js|mjs|cjs)|(^|[\\/])\.env\.(test|ci))$/i;
 // Permission & hook-bypass flags across Claude, Codex, and Antigravity (including Claude's --bare / --safe-mode / --restricted /
-// user-less --setting-sources and Codex's --ignore-user-config / --ignore-rules, which skip user settings/rules).
-const BYPASS = /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--dangerously-bypass-hook-trust|--permission-mode[ =]+["']?bypassPermissions|defaultMode["'\s:=]+bypassPermissions|--no-parent\b|--yolo\b|--bare\b|--safe-mode\b|--restricted\b|--ignore-user-config\b|--ignore-rules\b|--setting-sources(?:[ =]+)["']?(?![^"'\s]*\buser\b)[a-z,]+|(^|\s)(-s|--sandbox)[ =]+["']?danger-full-access|(^|\s)(-a|--ask-for-approval)[ =]+["']?never\b|approval_policy\s*=\s*["']?never|sandbox_mode\s*=\s*["']?danger-full-access|features\.(?:codex_)?hooks\s*=\s*["']?false|--disable[ =]+["']?(?:codex_)?hooks\b|disableAllHooks\\?["'\s:=]+true/i;
+// user-less or empty --setting-sources and Codex's --ignore-user-config / --ignore-rules, which skip user settings/rules).
+const BYPASS = /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--dangerously-bypass-hook-trust|--permission-mode[ =]+["']?bypassPermissions|defaultMode["'\s:=]+bypassPermissions|--no-parent\b|--yolo\b|--bare\b|--safe-mode\b|--restricted\b|--ignore-user-config\b|--ignore-rules\b|--setting-sources(?:[ =]+)(?:["']{2}(?=\s|$)|["']?(?![^"'\s]*\buser\b)[a-z,]+)|(^|\s)(-s|--sandbox)[ =]+["']?danger-full-access|(^|\s)(-a|--ask-for-approval)[ =]+["']?never\b|approval_policy\s*=\s*["']?never|sandbox_mode\s*=\s*["']?danger-full-access|features\.(?:codex_)?hooks\s*=\s*["']?false|--disable[ =]+["']?(?:codex_)?hooks\b|disableAllHooks\\?["'\s:=]+true/i;
 const READERS = /^(cat|type|head|tail|less|more|gc|get-content|import-csv|convertfrom-stringdata|select-string|sls|copy|copy-item|cp|scp|mv|move|move-item|ren|rename-item|curl|base64|grep|rg|findstr|awk|sed|diff|certutil|xxd|od|strings|sort|nl|tac|node|python|python3|py|powershell|pwsh)$/i;
 const MUTATORS = /^(rm|del|erase|rd|rmdir|remove-item|ri|mv|move|move-item|mi|ren|rename|rename-item|rni|new-item|ni|set-content|sc|add-content|ac|clear-content|clc|out-file|tee|tee-object|truncate|cp|copy|copy-item|cpi)$/i;
 
 let AGY = false;
 let PRE = false;
+let activeAgySub = null;
 function block(msg) {
   const text = `[guard] 차단: ${msg}. 우회하지 말고 상위에 보고하세요.`;
   if (AGY) { process.stdout.write(JSON.stringify({ decision: 'deny', reason: text })); process.exit(0); }
@@ -121,7 +122,7 @@ function subSession(ev) {
     const suffix = input.slice(m.index + m[0].length);
     const directive = anchored && /^\s*(?:\/[\w-]+\s+)?(?:<hc\b[^>]*>\s*)?["'`]*Read\s+["'`]?[^\r\n"'`]*$/i.test(prefix)
       && /^["'`]?\s+and follow it\./i.test(suffix);
-    const koreanDirective = /^\s*(?:[A-Za-z]:[\\/]|\/)?[^\s"'`]*$/.test(prefix) && /^를 다시 읽고 따라/.test(suffix);
+    const koreanDirective = /^\s*(?:\/[\w-]+\s+)?(?:<hc\b[^>]*>\s*)?["'`]*(?:[A-Za-z]:[\\/]|\/)?[^\s"'`]*$/.test(prefix) && /^를 다시 읽고 따라/.test(suffix);
     if (directive || koreanDirective) {
       const info = { stem, review: /-review-\d+/.test(stem), anchored };
       if (ev.conversationId) rememberAgySubSession(String(ev.conversationId), info);
@@ -151,6 +152,8 @@ function subSessionScope(ev, name, a) {
     if (/\/handoff\//.test(p)) block(`하위 세션(${s.stem})은 다른 인계·보고·검증 파일을 고치지 않는다 (${a.Path})`);
   } else if (/^(invoke_subagent|define_subagent|run_workflow|swarm)$/.test(name)) {
     block(`하위 세션(${s.stem})은 다른 서브에이전트나 워크플로를 실행하지 않는다 (${name})`);
+  } else if (name === 'run_command' && (a.BypassSandbox === true || String(a.BypassSandbox).toLowerCase() === 'true')) {
+    block(`하위 세션(${s.stem})은 샌드박스 우회(BypassSandbox) 명령을 실행하지 않는다`);
   } else if (s.review && !REVIEW_READ.test(name)) {
     block(`검토 세션(${s.stem})은 읽기·검색 도구와 자기 보고 파일 쓰기만 쓴다 (${name}). 필요하면 보고에 적는다`);
   }
@@ -203,7 +206,7 @@ function protectedWrite(cwd, p, keepsGuard, isDirDeleteOrMove = false, base = cw
   const inKitCwd = inKit(absPath(cwd, '.')) || inKit(realAbsPath(cwd, '.'));
   const inWorktree = /[\\/]\.worktrees([\\/]|$)/i.test(cwd);
   const isWorkerOrSub = () => {
-    if (inWorktree) return true;
+    if (inWorktree || activeAgySub?.stem) return true;
     const caller = callerInfo();
     return !!(caller.isWorker || caller.subStem);
   };
@@ -212,7 +215,8 @@ function protectedWrite(cwd, p, keepsGuard, isDirDeleteOrMove = false, base = cw
   const rev = /\/handoff\/((?:sub|agy)-[a-z0-9_.-]+-review-\d+)(?:-report\.md|\/\1-report\.md)$/.exec(ap);
   if (rev) {
     const caller = callerInfo();
-    if (caller.subStem ? caller.subStem !== rev[1] : (inWorktree || caller.isWorker)) {
+    const subStem = activeAgySub?.stem || caller.subStem;
+    if (subStem ? subStem !== rev[1] : (inWorktree || caller.isWorker)) {
       return `검토 보고서 직접 작성 (${p}). 검토 보고는 그 검토 세션만 쓴다`;
     }
   }
@@ -327,13 +331,17 @@ function cmdScriptIndex(w) {
   return -1;
 }
 
-// Extract nested shell scripts passed via `powershell -Command "..."`, `bash -c "..."`, `cmd [/d] /c "..."` so role/file
-// checks cannot be bypassed by wrapping a command in a nested shell string.
+// Extract nested shell scripts passed via `powershell -Command "..."`, `bash -c "..."`, `cmd [/d] /c "..."`, or `env -S "..."`
+// so role/file/rate checks cannot be bypassed by wrapping a command in a nested shell string.
+function tokenizeShellWords(str) {
+  return (String(str || '').match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []).filter(Boolean);
+}
+
 function expandNestedShellScripts(segs, depth = 0) {
   if (depth >= 2) return segs;
   const out = [...segs];
   for (const seg of segs) {
-    const w = (seg.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []).filter(Boolean);
+    const w = tokenizeShellWords(seg);
     if (w.length < 2) continue;
     const v = verbOf(w[0]).toLowerCase();
     if (/^(powershell|pwsh)$/.test(v)) {
@@ -348,6 +356,14 @@ function expandNestedShellScripts(segs, depth = 0) {
         const inner = stripOuterQuotes(w[k + 1]);
         if (inner && inner !== seg) out.push(...expandNestedShellScripts(segments(inner), depth + 1));
       }
+    } else if (v === 'env') {
+      const k = w.findIndex((x, idx) => idx > 0 && /^(?:-S|--split-string(?:=|$))/.test(norm(x)));
+      if (k >= 0) {
+        const tok = norm(w[k]);
+        const rawInner = /^--split-string=/.test(tok) ? tok.slice(tok.indexOf('=') + 1) : (w[k + 1] || '');
+        const inner = stripOuterQuotes(rawInner);
+        if (inner && inner !== seg) out.push(...expandNestedShellScripts(segments(inner), depth + 1));
+      }
     } else {
       const ci = cmdScriptIndex(w);
       if (ci > 0) {
@@ -359,12 +375,65 @@ function expandNestedShellScripts(segs, depth = 0) {
   return out;
 }
 
+function unwrapWrapperTokens(tokens, start = 0) {
+  const arr = [...tokens];
+  let i = start;
+  for (let guard = 0; guard < 16 && i < arr.length; guard++) {
+    const t = norm(arr[i]);
+    const v = verbOf(arr[i]).toLowerCase();
+    if (v === 'env') {
+      i++;
+      while (i < arr.length) {
+        const et = norm(arr[i]);
+        if (et === '--') { i++; break; }
+        if (/^(?:-S|--split-string)$/.test(et)) {
+          const split = tokenizeShellWords(stripOuterQuotes(arr[i + 1] || ''));
+          arr.splice(i, 2, ...split);
+          continue;
+        }
+        if (/^--split-string=/.test(et)) {
+          const split = tokenizeShellWords(stripOuterQuotes(et.slice(et.indexOf('=') + 1)));
+          arr.splice(i, 1, ...split);
+          continue;
+        }
+        if (/^(?:-[uC]|--(?:unset|chdir))$/.test(et)) { i += 2; continue; }
+        if (/^(?:-[i0]|--(?:ignore-environment|null))$/.test(et) || /^--(?:unset|chdir)=/.test(et)) { i++; continue; }
+        if (/^[A-Za-z_]\w*=/.test(et)) { i++; continue; }
+        break;
+      }
+      continue;
+    }
+    if (v === 'sudo') {
+      i++;
+      while (i < arr.length) {
+        const st = norm(arr[i]);
+        if (st === '--') { i++; break; }
+        if (/^-[ugCDRTprt]$/.test(st)) { i += 2; continue; }
+        if (/^-[EHnSisAbkKn]+$/.test(st) || /^--[a-z-]+=/i.test(st)) { i++; continue; }
+        break;
+      }
+      continue;
+    }
+    if (/^[A-Za-z_]\w*=/.test(t) && i + 1 < arr.length) { i++; continue; }
+    break;
+  }
+  return i < arr.length ? [...arr.slice(0, start), ...arr.slice(i)] : arr;
+}
+
 function rawWords(seg) {
-  const w = (seg.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || []).filter(Boolean);
+  let w = tokenizeShellWords(seg);
   for (let n = 0; n < 16; n++) {
     const a = w[0] || '';
-    if (w.length > 1 && /^(&|\}|then|do|else|try|finally|if|while|until|elif|!|command|builtin|time|exec|env|sudo|nohup)$/i.test(a)) w.shift();
-    else if (/^\$[\w:]+$/.test(a) && w[1] === '=') w.splice(0, 2);
+    const v = verbOf(a).toLowerCase();
+    if (w.length > 1 && /^(&|\}|then|do|else|try|finally|if|while|until|elif|!|builtin|time|exec|nohup)$/i.test(a)) w.shift();
+    else if (v === 'command' && w.length > 1 && !/^-[vV]$/.test(norm(w[1]))) {
+      w.shift();
+      while (w.length > 1 && /^-(?:p|-)$/.test(norm(w[0]))) { const f = norm(w.shift()); if (f === '--') break; }
+    } else if (v === 'env' || v === 'sudo') {
+      const next = unwrapWrapperTokens(w, 0);
+      if (next.length === w.length && next[0] === w[0]) break;
+      w = next;
+    } else if (/^\$[\w:]+$/.test(a) && w[1] === '=') w.splice(0, 2);
     else if (/^\$[\w:]+=$/.test(a)) w.shift();
     else if (/^\$[\w:]+=./.test(a)) w[0] = a.replace(/^\$[\w:]+=/, '');
     else if (w.length > 1 && /^[A-Za-z_]\w*=\S*$/.test(a)) w.shift();
@@ -392,38 +461,15 @@ function words(seg, unwrapCmdScript = false) {
 
 function verbOf(word) { return String(word || '').replace(/^[({]+/, '').replace(/^["'`]+|["'`]+$/g, '').replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|ps1)$/i, ''); }
 
-function unwrapEnvIndex(tokens, start = 0) {
-  let i = start;
-  while (i < tokens.length) {
-    const t = norm(tokens[i]);
-    const v = verbOf(tokens[i]).toLowerCase();
-    if (v === 'env') {
-      i++;
-      while (i < tokens.length) {
-        const et = norm(tokens[i]);
-        if (et === '--') { i++; break; }
-        if (/^-(?:u|-unset|C|-chdir|S|-split-string)$/i.test(et)) { i += 2; continue; }
-        if (/^-(?:i|-ignore-environment|0|-null)$/i.test(et) || /^--(?:unset|chdir|split-string)=/i.test(et)) { i++; continue; }
-        if (/^[A-Za-z_]\w*=/.test(et)) { i++; continue; }
-        break;
-      }
-      continue;
-    }
-    if (/^[A-Za-z_]\w*=/.test(t) && i + 1 < tokens.length) { i++; continue; }
-    break;
-  }
-  return i;
-}
-
-function hcRunInfo(w) {
-  const rIdx = hcSubcommandIndex(w);
-  if (norm(w[rIdx] || '').toLowerCase() !== 'run') return null;
+function hcRunInfo(rawTokens) {
+  const rIdx = hcSubcommandIndex(rawTokens);
+  if (norm(rawTokens[rIdx] || '').toLowerCase() !== 'run') return null;
   let cwd = null, name = null, i = rIdx + 1;
-  while (i < w.length) {
-    const tok = norm(w[i]);
+  while (i < rawTokens.length) {
+    const tok = norm(rawTokens[i]);
     if (tok === '--') { i++; break; }
     if (/^--(cwd|name|label|parent|template|on|timeout|env)$/i.test(tok)) {
-      const val = norm(w[i + 1] || '');
+      const val = norm(rawTokens[i + 1] || '');
       if (/^--cwd$/i.test(tok)) cwd = val;
       else if (/^--name$/i.test(tok)) name = val;
       i += 2; continue;
@@ -437,8 +483,7 @@ function hcRunInfo(w) {
     if (tok.startsWith('-')) { i++; continue; }
     break;
   }
-  const unwrapped = unwrapEnvIndex(w, i);
-  if (unwrapped < w.length) i = unwrapped;
+  const w = unwrapWrapperTokens(rawTokens, i);
   const targetExe = w[i] || '';
   const targetVerb = verbOf(targetExe).toLowerCase();
   const rest = w.slice(i + 1);
@@ -494,20 +539,25 @@ function hcGetTerminal(target) {
 
 function hcTargetInfo(target) {
   const t = hcGetTerminal(target);
-  if (!t) return { provider: 'unknown', address: '', parent: '', status: '', state: '' };
+  if (!t) return { provider: 'unknown', address: '', parent: '', status: '', state: '', hasLiveAgent: false };
   const address = typeof t.address === 'string' ? t.address : '';
   const parent = typeof t.parent === 'string' ? t.parent : '';
   const state = typeof t.state === 'string' ? t.state.toLowerCase() : '';
-  const status = typeof t.status?.state === 'string' ? t.status.state.toLowerCase() : '';
-  const argv = Array.isArray(t.argv) ? t.argv.map(String) : [];
-  const launchIdx = unwrapEnvIndex(argv, 0);
-  const launch = argv[launchIdx < argv.length ? launchIdx : 0] || null;
-  const programs = [launch, t.foreground?.name, t.status?.app].map((name) => typeof name === 'string' ? verbOf(name) : '');
-  if (programs.some((name) => AGY_PROGRAM.test(name))) return { provider: 'agy', address, parent, status, state };
-  if (address && state === 'live' && (programs[1] || programs[2] || (programs[0] && !WRAPPER.test(programs[0])))) {
-    return { provider: 'other', address, parent, status, state };
+  const status = typeof t.status?.state === 'string' ? t.status.state.toLowerCase() : (typeof t.status === 'string' ? t.status.toLowerCase() : '');
+  const argv = Array.isArray(t.argv) ? unwrapWrapperTokens(t.argv.map(String), 0) : [];
+  const launch = argv[0] || null;
+  const launchVerb = typeof launch === 'string' ? verbOf(launch) : '';
+  const fg = typeof t.foreground?.name === 'string' ? verbOf(t.foreground.name) : '';
+  const app = typeof t.status?.app === 'string' ? verbOf(t.status.app) : (typeof t.agent === 'string' ? verbOf(t.agent) : '');
+  const programs = [launchVerb, fg, app];
+  const hasAgent = programs.some((name) => name && !WRAPPER.test(name));
+  const fgIsBareShell = Boolean(fg && WRAPPER.test(fg) && !app);
+  const hasLiveAgent = Boolean(address && state === 'live' && hasAgent && !fgIsBareShell);
+  if (programs.some((name) => AGY_PROGRAM.test(name)) && !fgIsBareShell) return { provider: 'agy', address, parent, status, state, hasLiveAgent };
+  if (hasLiveAgent) {
+    return { provider: 'other', address, parent, status, state, hasLiveAgent };
   }
-  return { provider: 'unknown', address, parent, status, state };
+  return { provider: 'unknown', address, parent, status, state, hasLiveAgent: false };
 }
 
 let callerCache;
@@ -575,20 +625,22 @@ function enforceRateLimits(actions) {
   if (!process.env.AGENTKIT_RATE_FILE && existsSync(fallback)) {
     const fbEvents = readRateEvents(fallback, now);
     if (fbEvents.length) {
-      const seen = new Set(events.map((e) => `${e.ts}:${e.kind}:${e.name || e.target || ''}`));
+      const seen = new Set(events.map((e) => `${e.ts}:${e.kind}:${e.caller || ''}:${e.name || e.target || ''}`));
       for (const e of fbEvents) {
-        const key = `${e.ts}:${e.kind}:${e.name || e.target || ''}`;
+        const key = `${e.ts}:${e.kind}:${e.caller || ''}:${e.name || e.target || ''}`;
         if (!seen.has(key)) { seen.add(key); events.push(e); }
       }
       events.sort((a, b) => a.ts - b.ts);
     }
   }
+  const priorEvents = [...events];
   const within = (ms, pred) => events.filter((e) => e.ts >= now - ms && pred(e));
   for (const a of actions) {
     // The same call seen twice within a moment means the guard is registered twice for this tool (plugin + install.ps1).
-    // Count it once so the second copy does not trip repeat limits.
-    const twin = events.some((e) => e.kind === a.kind && !!e.direct === !!a.direct && (e.name || '') === (a.name || '')
-      && (e.target || '') === (a.target || '') && (e.sig || '') === (a.sig || '') && now >= e.ts && now - e.ts < 400);
+    // Compare only against events persisted before this invocation so chained commands in a single shell line are all counted.
+    const twin = priorEvents.some((e) => e.kind === a.kind && !!e.direct === !!a.direct && (e.caller || '') === (a.caller || '')
+      && (e.name || '') === (a.name || '') && (e.target || '') === (a.target || '') && (e.sig || '') === (a.sig || '')
+      && now >= e.ts && now - e.ts < 400);
     if (twin) continue;
     if (a.kind === 'run') {
       if (a.name && within(600_000, (e) => e.kind === 'run' && e.name === a.name).length >= 3) {
@@ -598,21 +650,27 @@ function enforceRateLimits(actions) {
         block('hc run 과다 호출(10분 내 12회 초과) — 무한 루프 의심. 상태를 확인하고 사용자에게 보고하세요');
       }
     } else if (a.kind === 'send' && a.target) {
-      if (a.sig && within(600_000, (e) => e.kind === 'send' && e.target === a.target && e.sig === a.sig).length >= 2) {
-        block(`같은 대상(${a.target})에 동일한 hc send 반복(10분 내 3회째) — 무한 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
+      const sender = a.caller || 'default';
+      const label = a.displayTarget || a.target;
+      const samePair = (e) => e.kind === 'send' && (e.caller || 'default') === sender && e.target === a.target;
+      if (a.sig && within(600_000, (e) => samePair(e) && e.sig === a.sig).length >= 2) {
+        block(`같은 대상(${label})에 동일한 hc send 반복(10분 내 3회째) — 무한 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
       }
-      if (within(60_000, (e) => e.kind === 'send' && e.target === a.target).length >= 3) {
-        block(`같은 대상(${a.target})에 hc send 단기 과다 호출(1분 내 3회 초과) — 무한 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
+      if (within(60_000, samePair).length >= 3) {
+        block(`같은 대상(${label})에 hc send 단기 과다 호출(1분 내 3회 초과) — 무한 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
       }
-      if (within(600_000, (e) => e.kind === 'send' && e.target === a.target).length >= 8) {
-        block(`같은 대상(${a.target})에 hc send 과다 호출(10분 내 8회 초과) — 무한 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
+      if (within(600_000, samePair).length >= 8) {
+        block(`같은 대상(${label})에 hc send 과다 호출(10분 내 8회 초과) — 무한 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
       }
     } else if (a.kind === 'keys' && a.target) {
+      const label = a.displayTarget || a.target;
       if (within(120_000, (e) => e.kind === 'keys' && e.target === a.target).length >= 10) {
-        block(`같은 대상(${a.target})에 hc keys 과다 호출(2분 내 10회 초과) — 승인 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
+        block(`같은 대상(${label})에 hc keys 과다 호출(2분 내 10회 초과) — 승인 루프 의심. 화면(hc read)을 확인하고 보고하세요`);
       }
     }
-    events.push({ ...a, ts: now });
+    const stored = { ...a, ts: now };
+    delete stored.displayTarget;
+    events.push(stored);
   }
   if (!atomicWriteJson(primary, { events }) && !process.env.AGENTKIT_RATE_FILE) {
     atomicWriteJson(fallback, { events });
@@ -687,6 +745,44 @@ function checkInlineCodeTokens(cwd, codeText, checkProtected = true) {
   }
 }
 
+function fileUrlToPathSafe(u) {
+  const s = String(u || '').trim();
+  if (!/^file:/i.test(s)) return null;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol.toLowerCase() !== 'file:') return null;
+    try { return fileURLToPath(parsed); } catch {}
+    const p = decodeURIComponent(parsed.pathname || '');
+    return /^\/[A-Za-z]:\//.test(p) ? p.slice(1) : p;
+  } catch {
+    const stripped = s.replace(/[?#].*$/, '').replace(/^file:\/\/(?:localhost)?/i, '');
+    const dec = (() => { try { return decodeURIComponent(stripped); } catch { return stripped; } })();
+    return /^\/[A-Za-z]:[\\/]/.test(dec) ? dec.slice(1) : dec;
+  }
+}
+
+function isReadOnlyCliQuery(w) {
+  const args = w.slice(1).map((x) => norm(x)).filter(Boolean);
+  if (!args.length || args.length > 4) return false;
+  if (args.every((x) => /^(--help|-h|--version|-v)$/i.test(x))) return true;
+  if (args.length === 1 && /^(models|changelog)$/i.test(args[0])) return true;
+  if (args[0].toLowerCase() === 'help' && args.slice(1).every((x) => /^[a-z][a-z0-9-]*$/i.test(x))) return true;
+  if (/^(--help|-h)$/i.test(args.at(-1)) && args.slice(0, -1).every((x) => /^[a-z][a-z0-9-]*$/i.test(x))) return true;
+  return false;
+}
+
+function hcSendHasFlag(w, hcIndex, targetIndex, flagRx) {
+  const dashBefore = w.findIndex((t, idx) => idx > hcIndex && idx < targetIndex && norm(t) === '--');
+  const beforeEnd = dashBefore >= 0 ? dashBefore : targetIndex;
+  for (let idx = hcIndex + 1; idx < beforeEnd; idx++) {
+    if (flagRx.test(norm(w[idx]))) return true;
+  }
+  if (dashBefore >= 0) return false;
+  const dashAfter = w.findIndex((t, idx) => idx > targetIndex && norm(t) === '--');
+  const after = w.slice(targetIndex + 1, dashAfter >= 0 ? dashAfter : w.length);
+  return after.some((t) => (!/^["'`]/.test(t.trim()) || after.length > 1) && flagRx.test(norm(t)));
+}
+
 let raw = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => (raw += c));
@@ -697,20 +793,31 @@ function main() {
   try { ev = JSON.parse(raw); } catch { process.exit(0); }
   if (!ev || typeof ev !== 'object') process.exit(0);
   recordShape(ev);
+  // ---- input adapter: Claude Code & Codex (`hook_event_name`) vs Antigravity (`toolCall` protojson) ----------------
   PRE = !ev.toolCall && ev.hook_event_name === 'PreToolUse';
   let agyAuto = null;
   const agySub = ev.toolCall ? subSession(ev) : null;
+  activeAgySub = agySub;
   if (ev.toolCall) {
     AGY = true;
     const n = String(ev.toolCall.name || ''), a = ev.toolCall.args || {};
     const evCwd = ev.cwd || (ev.workspacePaths || [])[0] || process.cwd();
     agyAuto = subSessionScope(ev, n, a);
-    if (n === 'browser_navigate') {
-      const u = String(a.Url || a.url || '');
-      if (/^file:/i.test(u)) {
-        const fp = decodeURIComponent(u.replace(/^file:\/\/\/?/i, ''));
-        if (isSecretPath(fp) || isTestCred(fp)) block(`브라우저로 비밀·자격증명 파일 접근 (${fp})`);
+    const effName = n === 'call_mcp_tool' ? String(a.ToolName || '') : n;
+    const effArgs = (n === 'call_mcp_tool' && a.Arguments && typeof a.Arguments === 'object') ? a.Arguments : a;
+    if (effName === 'browser_navigate') {
+      const fp = fileUrlToPathSafe(effArgs.Url || effArgs.url || '');
+      if (fp && (isSecretPath(fp) || isTestCred(fp))) block(`브라우저로 비밀·자격증명 파일 접근 (${fp})`);
+    } else if (effName === 'browser_file_upload' || effName === 'browser_drop') {
+      const rawPaths = [effArgs.paths, effArgs.Paths, effArgs.path, effArgs.Path, effArgs.files, effArgs.Files].flat().filter(Boolean);
+      for (const up of rawPaths) {
+        const fp = fileUrlToPathSafe(up) || String(up);
+        if (isSecretPath(fp)) block(`브라우저 파일 업로드로 비밀 파일 전송 (${fp})`);
       }
+    } else if (effName === 'read_resource') {
+      const uri = String(effArgs.Uri || effArgs.uri || '');
+      const fp = fileUrlToPathSafe(uri) || uri;
+      if (isSecretPath(fp) || isTestCred(fp)) block(`리소스로 비밀·자격증명 파일 접근 (${fp})`);
     } else if (n === 'run_workflow') {
       if (a.Script) checkInlineCodeTokens(evCwd, String(a.Script), true);
       if (a.ScriptPath && isSecretPath(String(a.ScriptPath))) block(`비밀 파일 접근 (${a.ScriptPath})`);
@@ -835,7 +942,7 @@ function main() {
       const hcRun = !!hcInfo;
       const isAgentCli = /^(claude|codex|agy|antigravity|gemini)$/i.test(verb);
       if (BYPASS.test(seg) && (LAUNCHERS.test(verb) || hcRun)) block('권한·훅 우회 플래그');
-      if (isAgentCli && !w.slice(1).every((x) => /^(--help|-h|--version|-v)$/i.test(norm(x))) && !(w.length === 2 && /^models$/i.test(norm(w[1])))) {
+      if (isAgentCli && !isReadOnlyCliQuery(w)) {
         const activeSub = agySub?.stem || callerInfo().subStem;
         if (activeSub) block(`하위 세션(${activeSub})은 다른 에이전트 CLI(${verb})를 실행하지 않는다`);
       }
@@ -861,10 +968,13 @@ function main() {
         checkInlineCodeTokens(cwd, seg, true);
       }
       if (/(^|[\s;$:{(])GIT_CONFIG_(COUNT|PARAMETERS|KEY_\d+|VALUE_\d+|GLOBAL|SYSTEM)\s*=/.test(seg)) block('GIT_CONFIG_* 환경 변수(pre-push 훅·정책 우회)');
+      if (!/^git$/i.test(verb) && /(^|[\s;$:{(])CLAUDE_CODE_(SIMPLE|SAFE_MODE)\s*=\s*["']?(?:1|true)\b/i.test(seg)) {
+        block('권한·훅 우회 환경 변수(CLAUDE_CODE_SIMPLE / CLAUDE_CODE_SAFE_MODE)');
+      }
     }
 
     const rateActions = [];
-    for (const seg of agentSegments(cmd)) {
+    for (const seg of expandNestedShellScripts(agentSegments(cmd))) {
       const w = words(seg, true);
       const verb = verbOf(w[0]).toLowerCase();
       const hcInfo = verb === 'hc' ? hcRunInfo(w) : null;
@@ -879,6 +989,11 @@ function main() {
           : modeEq ? norm(modeEq).slice(7).toLowerCase() : '';
         if (modeValue === 'auto' && !agyWorker) block('agy --mode auto는 작업자(task-<id>) 실행에만 쓴다');
         const isDirectAgyLaunch = !hcRun && agyArgs.some((o) => /^(?:-i|-p|--prompt(?:-interactive)?|--print)(?:=|$)/i.test(norm(o)));
+        const isPrintAgyLaunch = !hcRun && agyArgs.some((o) => /^(?:-p|--print|--prompt)(?:=|$)/i.test(norm(o)))
+          && !agyArgs.some((o) => /^(?:-i|--prompt-interactive)(?:=|$)/i.test(norm(o)));
+        const hasSandbox = agyArgs.some((o) => /^--sandbox$/i.test(norm(o)));
+        const hasSettings = agyArgs.some((o, idx) => /^--settings=.+/i.test(norm(o))
+          || (/^--settings$/i.test(norm(o)) && Boolean(norm(agyArgs[idx + 1] || '')) && !norm(agyArgs[idx + 1] || '').startsWith('-')));
         const promptText = (hcRun || isDirectAgyLaunch) ? extractAgyPrompt(agyArgs) : '';
         const directSubMatch = isDirectAgyLaunch
           ? (/handoff[\\/]((?:sub|agy)-[a-z0-9_.-]*-(?:review|research)-\d+)\.md\b/i.exec(promptText)
@@ -891,9 +1006,15 @@ function main() {
           if (!new RegExp(`handoff[\\\\/]${reEsc(sub[1])}\\.md`, 'i').test(promptText)) {
             block(`하위 세션(${sub[1]})의 시작 문장에 handoff/${sub[1]}.md가 없다`);
           }
-          if (modeValue !== 'plan') block(`하위 세션(${sub[1]})은 --mode plan으로 띄운다(모드를 주지 않으면 auto 모드로 돈다)`);
+          const validSubMode = modeValue === 'plan' || (modeValue === 'accept-edits' && isPrintAgyLaunch && hasSandbox && hasSettings);
+          if (!validSubMode) {
+            block(`하위 세션(${sub[1]})은 --mode plan(단발성 -p 실행은 --sandbox --settings와 함께 --mode accept-edits 가능)으로 띄운다`);
+          }
         }
         if (isDirectAgyLaunch && sub) rateActions.push({ kind: 'run', direct: true, name: sub[1].toLowerCase() });
+      } else if (!hcRun && /^(claude|codex)$/.test(verb) && !isReadOnlyCliQuery(w)) {
+        const directStem = /(?:handoff[\\/]|AGENTKIT_ROLE\s*=\s*["']?)((?:sub|agy)-[a-z0-9_.-]*-(?:review|research)-\d+)(?:\.md\b|["'\s]|$)/i.exec(seg)?.[1];
+        if (directStem) rateActions.push({ kind: 'run', direct: true, name: directStem.toLowerCase() });
       }
       if (verb !== 'hc') continue;
       const hcIndex = hcSubcommandIndex(w);
@@ -903,24 +1024,26 @@ function main() {
         rateActions.push({ kind: 'run', name: (hcInfo.name || '').toLowerCase() });
       }
       if (/^(send|keys|interrupt)$/.test(hcSub) && !hcHelp) {
-        const dashDash = w.findIndex((t, idx) => idx > hcIndex && norm(t) === '--');
-        const optSlice = dashDash >= 0 ? w.slice(hcIndex + 1, dashDash) : w.slice(hcIndex + 1);
-        if (hcSub === 'send' && optSlice.some((t) => !/^["'`]/.test(t.trim()) && /^--force$/i.test(norm(t)))) {
+        const targetIndex = hcArgumentIndex(w, hcIndex + 1, /^--(if|timeout)$/i);
+        if (hcSub === 'send' && hcSendHasFlag(w, hcIndex, targetIndex, /^--force$/i)) {
           block('hc send --force는 승인 대기(blocked) 중인 터미널에 입력을 강제로 보내므로 쓰지 않는다(대리 승인)');
         }
-        const targetIndex = hcArgumentIndex(w, hcIndex + 1, /^--(if|timeout)$/i);
         const target = norm(w[targetIndex] || '');
         const caller = callerInfo();
-        const targetInfo = (caller.isWorker || hcSub !== 'interrupt') && target ? hcTargetInfo(target) : { address: '', parent: '', status: '', state: '' };
+        const targetInfo = (caller.isWorker || hcSub !== 'interrupt') && target ? hcTargetInfo(target) : { address: '', parent: '', status: '', state: '', hasLiveAgent: false };
         if (caller.isWorker) {
           const isDirectChild = Boolean(caller.id && targetInfo.parent === caller.id);
-          const isParentReport = hcSub === 'send' && Boolean(caller.parent && targetInfo.address && targetInfo.address === caller.parent && targetInfo.state === 'live');
+          const matchesParent = hcSub === 'send' && Boolean(caller.parent && targetInfo.address && targetInfo.address === caller.parent);
+          if (matchesParent && !isDirectChild && !targetInfo.hasLiveAgent) {
+            block(`부모 터미널(${caller.parent})에 실행 중인 상위 에이전트가 없어(종료되었거나 일반 셸 상태) hc send를 보내지 않는다. 보고 파일에만 결과를 남기고 턴을 끝낸다`);
+          }
+          const isParentReport = matchesParent && targetInfo.hasLiveAgent;
           if (!isDirectChild && !isParentReport) {
             block(hcSub === 'send'
               ? `작업자 세션(${caller.name})은 자기를 띄운 부모 터미널(${caller.parent || '없음'}) 보고 알림과 직계 자식 터미널 외에는 hc send를 보내지 않는다`
               : `작업자 세션(${caller.name})은 자기가 띄운 직계 자식 터미널 외에는 입력·제어하지 않는다 (hc ${hcSub})`);
           }
-          if (isParentReport && !isDirectChild && optSlice.some((t) => !/^["'`]/.test(t.trim()) && /^--wait$/i.test(norm(t)))) {
+          if (isParentReport && !isDirectChild && hcSendHasFlag(w, hcIndex, targetIndex, /^--wait$/i)) {
             block(`작업자 세션(${caller.name})이 부모 터미널(${caller.parent})에 보고할 때는 교착을 막기 위해 --wait 없이 hc send만 실행하고 턴을 끝낸다`);
           }
         }
@@ -933,11 +1056,13 @@ function main() {
             block(`승인 대기(blocked) 중인 터미널(${target})에 입력을 대신 보내지 않는다(대리 승인). 범위를 벗어난 요청이면 hc keys ${target} esc로 거부하고, 정당한 승인이면 사용자에게 터미널 이름을 알려 직접 승인받는다`);
           }
         }
+        const canonicalTarget = (targetInfo.address || target).toLowerCase();
         if (hcSub === 'send' && target) {
+          const senderKey = (caller.id || caller.name || 'default').toLowerCase();
           const sig = w.slice(targetIndex + 1).map(norm).join(' ').replace(/\s+/g, ' ').trim().slice(0, 200);
-          rateActions.push({ kind: 'send', target: target.toLowerCase(), sig });
+          rateActions.push({ kind: 'send', caller: senderKey, target: canonicalTarget, displayTarget: target, sig });
         } else if (hcSub === 'keys' && target) {
-          rateActions.push({ kind: 'keys', target: target.toLowerCase() });
+          rateActions.push({ kind: 'keys', target: canonicalTarget, displayTarget: target });
         }
       }
     }
