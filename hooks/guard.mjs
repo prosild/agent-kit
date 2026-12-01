@@ -586,29 +586,15 @@ function enforceRateLimits(actions) {
   const within = (ms, pred) => events.filter((e) => e.ts >= now - ms && pred(e));
   for (const a of actions) {
     // The same call seen twice within a moment means the guard is registered twice for this tool (plugin + install.ps1).
-    // Count it once so the second copy does not trip the spacing and repeat limits.
-    const twin = events.some((e) => e.kind === a.kind && !!e.agy === !!a.agy && (e.name || '') === (a.name || '')
+    // Count it once so the second copy does not trip repeat limits.
+    const twin = events.some((e) => e.kind === a.kind && !!e.direct === !!a.direct && (e.name || '') === (a.name || '')
       && (e.target || '') === (a.target || '') && (e.sig || '') === (a.sig || '') && now >= e.ts && now - e.ts < 400);
     if (twin) continue;
     if (a.kind === 'run') {
-      if (a.agy) {
-        const agyRuns = within(3600_000, (e) => e.kind === 'run' && e.agy);
-        const last = agyRuns.reduce((m, e) => (!m || e.ts > m.ts ? e : m), null);
-        if (last && now - last.ts < 30_000) {
-          const sec = Math.max(0, Math.floor((now - last.ts) / 1000));
-          block(`AGY 연속 실행 간격 제한(최소 30초, 직전 실행 후 ${sec}초 경과). 잠시 기다렸다가 실행하세요`);
-        }
-        if (within(600_000, (e) => e.kind === 'run' && e.agy).length >= 6) {
-          block('AGY 실행 빈도 상한(10분 내 6회) 초과 — 무한 루프·과다 호출 의심. 상태를 확인하고 사용자에게 보고하세요');
-        }
-        if (agyRuns.length >= 20) {
-          block('AGY 실행 빈도 상한(60분 내 20회) 초과 — 과다 호출 의심. 사용자에게 확인하세요');
-        }
-      }
       if (a.name && within(600_000, (e) => e.kind === 'run' && e.name === a.name).length >= 3) {
-        block(`같은 이름(${a.name})의 hc run 반복(10분 내 3회 초과) — 재시도 무한 루프 의심. 원인을 확인하고 보고하세요`);
+        block(`같은 이름(${a.name})의 하위 세션 실행 반복(10분 내 3회 초과) — 재시도 무한 루프 의심. 원인을 확인하고 보고하세요`);
       }
-      if (within(600_000, (e) => e.kind === 'run').length >= 12) {
+      if (!a.direct && within(600_000, (e) => e.kind === 'run' && !e.direct).length >= 12) {
         block('hc run 과다 호출(10분 내 12회 초과) — 무한 루프 의심. 상태를 확인하고 사용자에게 보고하세요');
       }
     } else if (a.kind === 'send' && a.target) {
@@ -907,14 +893,14 @@ function main() {
           }
           if (modeValue !== 'plan') block(`하위 세션(${sub[1]})은 --mode plan으로 띄운다(모드를 주지 않으면 auto 모드로 돈다)`);
         }
-        if (isDirectAgyLaunch) rateActions.push({ kind: 'run', agy: true, name: sub ? sub[1].toLowerCase() : '' });
+        if (isDirectAgyLaunch && sub) rateActions.push({ kind: 'run', direct: true, name: sub[1].toLowerCase() });
       }
       if (verb !== 'hc') continue;
       const hcIndex = hcSubcommandIndex(w);
       const hcSub = norm(w[hcIndex] || '').toLowerCase();
       const hcHelp = w.length === hcIndex + 2 && /^(--help|-h)$/.test(norm(w[hcIndex + 1]));
       if (hcRun && !hcHelp) {
-        rateActions.push({ kind: 'run', agy: AGY_PROGRAM.test(hcInfo.targetVerb), name: (hcInfo.name || '').toLowerCase() });
+        rateActions.push({ kind: 'run', name: (hcInfo.name || '').toLowerCase() });
       }
       if (/^(send|keys|interrupt)$/.test(hcSub) && !hcHelp) {
         const dashDash = w.findIndex((t, idx) => idx > hcIndex && norm(t) === '--');

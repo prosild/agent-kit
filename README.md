@@ -66,7 +66,7 @@
 - **기존 프로젝트 재개**: 프로젝트 폴더에서 설계자를 시작하고 `"SPEC.md와 SESSION_HANDOFF.md를 읽고 이어서 진행하자"`라고 입력한다. 키트 폴더 경로를 옮긴 뒤에는 `init.ps1 -Target <프로젝트 폴더>`를 한 번 실행하면 기존 지침 파일 안의 옛 키트 경로와 미치환 토큰이 자동으로 갱신된다.
 - **예외로 멈췄을 때**:
   - **한도 소진 / 모델 교체**: `AGENTS.md` 역할 배정 표의 모델만 바꾸고 새 세션에서 `"SPEC.md와 SESSION_HANDOFF.md를 읽고 이어서 진행하자"`로 재개한다.
-  - **연속 실행 간격·호출 상한 차단(`guard.mjs`)**: AGY 연속 실행 30초 간격 또는 `hc` 무한 루프 상한에 걸리면 원인과 대상 터미널 화면(`hc read`)을 확인한 뒤 재개한다(이력은 Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`에 최근 60분만 보관).
+  - **호출 폭주·무한 루프 차단(`guard.mjs`)**: `hc run`·`hc send`·`hc keys` 반복 상한에 걸리면 원인과 대상 터미널 화면(`hc read`)을 확인한 뒤 재개한다(이력은 Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`에 최근 60분만 보관).
   - **권한 확대 승인 창 / 훅 차단**: 설계자가 알린 대상 터미널에서 사용자가 직접 승인·거부하거나 원인을 해결한 뒤 이어서 진행하라고 알린다.
 
 ## 구성

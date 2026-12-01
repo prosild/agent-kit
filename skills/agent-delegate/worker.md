@@ -11,7 +11,7 @@
 - **자동 인계(`hc run`) 공통 형식** (`<p>`는 `AGENTS.md`의 `hc 이름 약칭`, 작업 ID에 `.` 금지; `--name`과 초기 프롬프트로 역할이 자동 식별되므로 `hc run`에 없는 `--env`나 `env` 래퍼는 붙이지 않는다):
   `hc run --bg --name task-<p>-<소문자 id> --label herdr.space=<ID> --label herdr.tab=<ID> --cwd <실행 폴더> '--' <도구 명령>`
   - **Claude**: `claude --model <모델> --permission-mode auto --allowedTools "Bash(git *),Bash(powershell *verify.ps1*),Bash(pwsh *verify.ps1*)" '--' "Read <프로젝트 폴더>/handoff/<ID>.md and follow it."` (worktree에서 띄울 때는 `'--'` 앞에 `--add-dir "<프로젝트 폴더>"`를 더한다. 실행 폴더 밖인 메인 폴더의 인계·지침 파일을 읽을 때 승인 창이 뜨지 않게 한다)
-  - **Antigravity**: `agy --model <모델> --mode auto --sandbox --log-file "<프로젝트 폴더>/handoff/task-<p>-<소문자 id>.log" -i "Read <프로젝트 폴더>/handoff/<ID>.md and follow it."` (연속 AGY 실행 시 최소 30초 간격 준수)
+  - **Antigravity**: `agy --model <모델> --mode auto --sandbox --log-file "<프로젝트 폴더>/handoff/task-<p>-<소문자 id>.log" -i "Read <프로젝트 폴더>/handoff/<ID>.md and follow it."` (Windows 터미널 샌드박스는 Herdr 로컬 파이프와 원격 네트워크를 막으므로, AGY 세션이 `hc`·`git push`·`gh`를 호출할 때는 `BypassSandbox: true`로 실행한다)
   - **Codex**: `codex --no-daemon [-m <모델>] "Read <프로젝트 폴더>/handoff/<ID>.md and follow it."`
 - 실행 직후 반환된 `parent`가 환경변수 `HC_TERMINAL_ID`와 다르거나 `first_message.sent`가 `false`이면 즉시 멈추고 원인을 확인해 사용자에게 알린다.
 

@@ -587,24 +587,19 @@ function checkRate(name, want, ev, opts, reason = '') {
 }
 const T0 = 1_800_000_000_000;
 const agyLaunch = (stem) => bash(`hc run --bg --name ${stem} --cwd C:/p -- agy.exe --model m --mode plan --sandbox -i "Read C:/p/handoff/${stem}.md and follow it."`);
-// 1) AGY 30초 연속 실행 간격 + 정적 차단 시 예산 미소모
+// 1) AGY 연속 실행 허용(구 30초 간격 제한 폐지) + 정적 차단 시 예산 미소모 + 이중 훅 등록 중복 집계 방지
 {
-  const rf = join(TMP, 'rate-cooldown.json');
+  const rf = join(TMP, 'rate-agy.json');
   checkRate('속도 제한: 정적 차단(plan 누락)은 실행 예산을 소모하지 않음', 'BLOCK', bash(AGYRUN + ' --sandbox -i "Read C:/p/handoff/sub-t01-review-1.md and follow it."'), { rateFile: rf, nowMs: T0 });
   checkRate('속도 제한: 첫 AGY 실행 허용', 'ALLOW', agyLaunch('sub-p-t01-review-1'), { rateFile: rf, nowMs: T0 + 1000 });
-  checkRate('속도 제한: 10초 뒤 연속 AGY 실행은 30초 간격으로 차단', 'BLOCK', agyLaunch('sub-p-t02-review-1'), { rateFile: rf, nowMs: T0 + 11_000 }, '최소 30초');
-  checkRate('속도 제한: 31초 뒤 다음 AGY 실행은 허용', 'ALLOW', agyLaunch('sub-p-t02-review-1'), { rateFile: rf, nowMs: T0 + 32_000 });
-  checkRate('속도 제한: 가드가 두 번 등록돼 같은 호출이 0.1초 뒤 다시 보여도 한 번으로 센다', 'ALLOW', agyLaunch('sub-p-t02-review-1'), { rateFile: rf, nowMs: T0 + 32_100 });
-  checkRate('속도 제한: 한 명령에 AGY 실행 2개 연달아 적으면 차단', 'BLOCK', bash(`hc run --bg --name sub-p-t03-review-1 --cwd C:/p -- agy.exe --mode plan -i "Read handoff/sub-p-t03-review-1.md and follow it." && hc run --bg --name sub-p-t04-review-1 --cwd C:/p -- agy.exe --mode plan -i "Read handoff/sub-p-t04-review-1.md and follow it."`), { rateFile: rf, nowMs: T0 + 90_000 }, '최소 30초');
-  checkRate('속도 제한: env.exe로 감싼 AGY 실행도 30초 간격 제한 적용', 'BLOCK', bash(`hc run --bg --name sub-p-t05-research-1 --cwd C:/p '--' env.exe FOO=1 agy.exe --mode plan -i "Read handoff/sub-p-t05-research-1.md and follow it."`), { rateFile: rf, nowMs: T0 + 40_000 }, '최소 30초');
-}
-// 2) AGY 10분 6회 상한
-{
-  const rf = join(TMP, 'rate-10m.json');
-  for (let i = 1; i <= 6; i++) {
-    checkRate(`속도 제한: AGY 10분 내 ${i}회차 허용`, 'ALLOW', agyLaunch(`sub-p-t0${i}-research-1`), { rateFile: rf, nowMs: T0 + i * 35_000 });
-  }
-  checkRate('속도 제한: AGY 10분 내 7회차 차단', 'BLOCK', agyLaunch('sub-p-t07-research-1'), { rateFile: rf, nowMs: T0 + 7 * 35_000 }, '10분 내 6회');
+  checkRate('속도 제한: 서로 다른 이름의 연속 AGY 실행은 대기 없이 즉시 허용', 'ALLOW', agyLaunch('sub-p-t02-review-1'), { rateFile: rf, nowMs: T0 + 2000 });
+  checkRate('속도 제한: 한 명령에 서로 다른 AGY 실행 2개를 연달아 적어도 허용', 'ALLOW', bash(`hc run --bg --name sub-p-t03-review-1 --cwd C:/p -- agy.exe --mode plan -i "Read handoff/sub-p-t03-review-1.md and follow it." && hc run --bg --name sub-p-t04-review-1 --cwd C:/p -- agy.exe --mode plan -i "Read handoff/sub-p-t04-review-1.md and follow it."`), { rateFile: rf, nowMs: T0 + 3000 });
+  checkRate('속도 제한: env.exe로 감싼 AGY 정상 실행도 허용', 'ALLOW', bash(`hc run --bg --name sub-p-t05-research-1 --cwd C:/p '--' env.exe FOO=1 agy.exe --mode plan -i "Read handoff/sub-p-t05-research-1.md and follow it."`), { rateFile: rf, nowMs: T0 + 4000 });
+  // Twin deduplication: 3 real launches (each seen twice within 100ms) pass, 4th real launch of the same stem blocks
+  checkRate('루프 방지(twin): 동일 AGY 스템 2회차 허용', 'ALLOW', agyLaunch('sub-p-t01-review-1'), { rateFile: rf, nowMs: T0 + 10_000 });
+  checkRate('루프 방지(twin): 가드 이중 등록(0.1초 내 동일 호출)은 한 번으로 셈', 'ALLOW', agyLaunch('sub-p-t01-review-1'), { rateFile: rf, nowMs: T0 + 10_100 });
+  checkRate('루프 방지(twin): 동일 AGY 스템 3회차 허용', 'ALLOW', agyLaunch('sub-p-t01-review-1'), { rateFile: rf, nowMs: T0 + 20_000 });
+  checkRate('루프 방지(twin): 동일 AGY 스템 4회차는 공통 반복 상한으로 차단', 'BLOCK', agyLaunch('sub-p-t01-review-1'), { rateFile: rf, nowMs: T0 + 30_000 }, '같은 이름');
 }
 // 3) 동일 이름 hc run 재시도 루프 (10분 3회 초과 차단) + 전체 hc run 10분 12회 초과 차단
 {

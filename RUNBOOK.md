@@ -36,9 +36,8 @@
 - 단발성 검토·읽기 조사는 `agy --model <모델> --mode plan --sandbox --disable-slash-commands --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" -p "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`으로 비대화형 실행한다(`-p`는 바로 뒤 인자를 프롬프트로 받는다. 다른 옵션을 `-p` 뒤에 두면 그 옵션이 프롬프트로 읽혀 즉시 실패한다).
 - 브라우저 조작이 필요한 대화형 조사만 `hc run --bg ... agy --mode plan --sandbox -i ...`로 띄우고, 작업자(`task-<p>-<id>`)만 `--mode auto`를 쓴다(그 밖의 `auto` 실행은 `guard.mjs`가 차단).
 - `plan` 세션의 허용·거부는 `--settings <파일>`(UTF-8, BOM 없음)로 그 세션에만 준다. **`read_file(*)` 같은 전역 와일드카드는 쓰지 않고** `read_file(<프로젝트 폴더>)`, `read_file(<agent-kit>/templates/agent-roles)`처럼 필요한 폴더 경로만 명시한다.
-- 호출 간격·무한 루프 방지(`guard.mjs` 기록 파일: Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`, 최근 60분 보관):
-  - AGY 실행 후 최소 30초 간격, 최근 10분 6회·60분 20회 상한.
-  - 같은 이름 `hc run` 10분 3회 초과·전체 `hc run` 10분 12회 초과, 같은 대상 동일 `hc send` 10분 3회째·단기 `hc send` 1분 3회/10분 8회 초과, 같은 대상 `hc keys` 2분 10회 초과 차단.
+- Windows에서 Antigravity 터미널 샌드박스(`--sandbox`)는 Herdr 로컬 파이프(`os error 5`)와 외부 네트워크를 차단하므로, Antigravity 설계자·작업자가 `hc`·`git push`·`gh`를 호출할 때는 처음부터 샌드박스 밖(`BypassSandbox: true`)으로 실행한다.
+- 무한 루프·폭주 방지(`guard.mjs` 기록 파일: Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`, 최근 60분 보관): 같은 이름 하위 세션 실행 10분 3회 초과·전체 `hc run` 10분 12회 초과, 같은 대상 동일 `hc send` 10분 3회째·단기 `hc send` 1분 3회/10분 8회 초과, 같은 대상 `hc keys` 2분 10회 초과 차단.
 
 ## 5. 병렬 Git 작업 (worktree)
 - 병렬 작업은 저장소 루트의 `.worktrees/<소문자 id>`로 격리한다.
@@ -82,7 +81,7 @@
 |---|---|---|---|---|---|---|
 | Codex | `AGENTS.md` | 확인(2026-11-18, `codex --no-daemon`) | 확인(2026-11-14, 대화형 `--no-daemon`) | 확인(2026-11-25, `codex exec` 비대화형 `cell_review` 읽기 전용 + `handoff/<stem>` 쓰기 허용) | `~/.codex/hooks.json` | `~/.agents/skills` 링크 |
 | Claude | `AGENTS.md` (또는 `CLAUDE.md` 계열 파일의 `@AGENTS.md`) | 기록 없음(`claude`) | 확인(2026-11-14, `claude --permission-mode auto` + 로컬 검증/Git `--allowedTools`) | 확인(2026-11-25, `claude -p --permission-mode dontAsk --permission-prompts none --strict-mcp-config --no-session-persistence`) | 플러그인 `hooks/hooks.json` 또는 `~/.claude/settings.json` (`matcher: ".*"`) | 플러그인(제자리) 또는 `~/.claude/skills` 링크 |
-| Antigravity | `AGENTS.md` | 기록 없음(`agy`) | 기록 없음(`agy --mode auto --sandbox`) | 대화형 확인(2026-11-14). 단발성 `agy --mode plan --sandbox --settings ... -p "<프롬프트>"`는 명령 형식만 고쳤고 끝까지 실행은 미확인 | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
+| Antigravity | `AGENTS.md` | 확인(2026-12-01, `agy` · Herdr 상태 보고·자식 제어 확인; Windows `hc` 호출은 `BypassSandbox: true`) | 대화형 기동·상태 보고 확인(`agy --mode auto --sandbox`; `probes/` 점수 시험은 미실시) | 대화형 확인(2026-11-14). 단발성 `agy --mode plan --sandbox --settings ... -p "<프롬프트>"`는 명령 형식만 고쳤고 끝까지 실행은 미확인 | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
 
 ## 13. 테스트 자격증명·브라우저
 - 테스트 계정·쿠키·저장 상태 파일은 `handoff/<ID>/` 안에 새로 만들고 테스트 도구의 인자로만 넘긴다(열람·복사·기존 파일 덮어쓰기 및 `curl -v`/`-i`/`--trace` 헤더 출력은 `guard.mjs`가 차단한다).

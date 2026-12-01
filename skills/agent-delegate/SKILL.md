@@ -53,14 +53,14 @@ description: "설계자나 작업자가 다른 세션에 일을 맡길 때 쓴�
 - **검토 · Antigravity (헤드리스)**:
   1. 먼저 `handoff/<stem>/settings.json`을 UTF-8(BOM 없음)로 쓴다(전역 `read_file(*)` 금지 — 프로젝트와 역할 지침 경로만 허용):
      `{"permissions":{"allow":["read_file(<프로젝트 폴더>)","read_file(<agent-kit>/templates/agent-roles)","write_file(<프로젝트 폴더>/handoff/<stem>-report.md)"],"deny":["command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}`
-  2. 실행(연속 AGY 실행 시 최소 30초 간격 준수; `-p`는 바로 뒤 인자를 프롬프트로 받으므로 맨 끝에 둔다):
+  2. 실행(`-p`는 바로 뒤 인자를 프롬프트로 받으므로 맨 끝에 둔다):
      `$env:AGENTKIT_ROLE='<stem>'; agy --model <모델> --mode plan --sandbox --disable-slash-commands --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" -p "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."` (`sh`·`bash` 앞머리: `AGENTKIT_ROLE=<stem> agy ...`)
 - **검토 · Codex (헤드리스)**:
   `handoff/<stem>/` 폴더를 먼저 만들고 보고 경로를 `handoff/<stem>/<stem>-report.md`로 지정한 뒤 실행한다(비터미널 파이프에서 `codex exec`가 표준 입력 EOF를 기다리며 멈추지 않게 하고, 공백 포함 경로에서도 설정 인자가 깨지지 않도록 아래 형식을 지킨다):
   - Windows PowerShell(5.1은 인자 안의 큰따옴표를 지우므로 TOML 작은따옴표를 쓴다): `$env:AGENTKIT_ROLE='<stem>'; $null | codex exec --ephemeral [-m <모델>] -c default_permissions=cell_review -c "permissions.cell_review.filesystem={':root'='read','<프로젝트 폴더>/handoff/<stem>'='write'}" -c permissions.cell_review.network.enabled=false -c web_search=disabled "Read handoff/<stem>.md and follow it."`
   - Linux (`sh`/`bash`): `AGENTKIT_ROLE=<stem> codex exec --ephemeral [-m <모델>] -c default_permissions=cell_review -c 'permissions.cell_review.filesystem={":root"="read","<프로젝트 폴더>/handoff/<stem>"="write"}' -c permissions.cell_review.network.enabled=false -c web_search=disabled "Read handoff/<stem>.md and follow it." < /dev/null`
 - **브라우저 대화형 조사 · Antigravity (`hc run` 전용)**:
-  외부 웹 브라우저 조작·캡처가 꼭 필요할 때만 `handoff/<stem>/settings.json`(프로젝트·`<stem>` 폴더 읽기/쓰기 및 필요한 브라우저 MCP만 명시 허용)을 준비하고 `hc run --bg --no-notify --name <stem> --cwd <프로젝트 폴더> '--' agy --model <모델> --mode plan --sandbox --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" --log-file "<프로젝트 폴더>/handoff/<stem>.log" -i "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`로 실행한다(`--name`과 시작 문장으로 하위 세션 범위가 자동 고정되므로 `hc run`에 없는 `--env`나 `env` 래퍼는 쓰지 않는다; `manual` 모드면 사용자에게 실행 요청).
+  외부 웹 브라우저 조작·캡처가 꼭 필요할 때만 `handoff/<stem>/settings.json`(프로젝트·`<stem>` 폴더 읽기/쓰기 및 필요한 브라우저 MCP만 명시 허용)을 준비하고 `hc run --bg --name <stem> --cwd <프로젝트 폴더> '--' agy --model <모델> --mode plan --sandbox --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" --log-file "<프로젝트 폴더>/handoff/<stem>.log" -i "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`로 실행한다(`--name`과 시작 문장으로 하위 세션 범위가 자동 고정되므로 `hc run`에 없는 `--env`나 `env` 래퍼는 쓰지 않는다; `manual` 모드면 사용자에게 실행 요청).
 
 ## 5. 결과 확인과 사후 처리
 - 헤드리스 실행이 종료되면 지정한 보고 파일 생성 여부와 `git status`(범위 밖 변경 유무)를 확인한다. 보고 파일이 비어 있거나 누락됐으면 출력 오류(한도·인증·정책 거부)를 확인해 한도/인증 오류면 재시도하지 않고 보고한다.
