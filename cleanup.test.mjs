@@ -220,6 +220,193 @@ const cases = [
     const paths = m.Items.flatMap(i => i.Paths || []);
     return r.status === 0 && paths.some(p => /sess-env-1\.jsonl$/.test(p));
   }],
+  ['hc-sessions 매핑 정상 정리: 동일 프롬프트가 2개인 Claude 작업자도 자기 UUID만 정리하고, Codex(sessions·archived)·무로그 AGY 자식도 함께 수집', () => {
+    const dir = join(TMP, 'hcsess-ok'), proj = join(dir, 'proj'), h = join(proj, 'handoff'), mock = join(dir, 'mock'), t = join(dir, 'temp'), fakeHome = join(dir, 'home'), sessDir = join(dir, 'hc-sessions');
+    mkdirSync(h, { recursive: true }); mkdirSync(mock); mkdirSync(t); mkdirSync(sessDir, { recursive: true });
+    const prompt = `Read ${join(h, 'T01.md')} and follow it.`;
+    const slug = proj.replace(/[\\/]+$/, '').replace(/[^A-Za-z0-9]/g, '-');
+    const claudeDir = join(fakeHome, '.claude', 'projects', slug);
+    const codexArch = join(fakeHome, '.codex', 'archived_sessions', '2026', '12');
+    const agyConv   = join(fakeHome, '.gemini', 'antigravity-cli', 'conversations');
+    mkdirSync(claudeDir, { recursive: true }); mkdirSync(codexArch, { recursive: true }); mkdirSync(agyConv, { recursive: true });
+    const uClaudeOwn   = '11111111-1111-4111-8111-111111111111';
+    const uClaudeOther = '22222222-2222-4222-8222-222222222222';
+    const uCodexOwn    = '019a0000-0000-7000-8000-333333333333';
+    const uAgyOwn      = '44444444-4444-4444-8444-444444444444';
+    // Two Claude sessions with IDENTICAL first prompt (previously Find-ClaudeTranscript skipped BOTH!)
+    writeFileSync(join(claudeDir, `${uClaudeOwn}.jsonl`), JSON.stringify({ type: 'user', message: { content: prompt } }) + '\n');
+    writeFileSync(join(claudeDir, `${uClaudeOther}.jsonl`), JSON.stringify({ type: 'user', message: { content: prompt } }) + '\n');
+    mkdirSync(join(fakeHome, '.claude', 'file-history', uClaudeOwn), { recursive: true });
+    writeFileSync(join(fakeHome, '.claude', 'file-history', uClaudeOwn, 'snap.txt'), 's');
+    const codexFile = join(codexArch, `rollout-2026-12-01T10-00-00-${uCodexOwn}.jsonl`);
+    writeFileSync(codexFile, '{}');
+    const agyDb = join(agyConv, `${uAgyOwn}.db`);
+    writeFileSync(agyDb, 'db');
+    const writeObs = (addr, cms, prov, sid, tp) => writeFileSync(
+      join(sessDir, `${Buffer.from(addr).toString('hex')}__${sid}.json`),
+      JSON.stringify({ address: addr, createdMs: cms, parent: 't0', provider: prov, sessionId: sid, transcriptPath: tp, cwd: proj, resumed: false })
+    );
+    writeObs('t1', 1001, 'claude', uClaudeOwn, join(claudeDir, `${uClaudeOwn}.jsonl`));
+    writeObs('t2', 1002, 'codex',  uCodexOwn,  join(fakeHome, '.codex', 'sessions', '2026', `rollout-2026-12-01T10-00-00-${uCodexOwn}.jsonl`)); // moved to archived_sessions!
+    writeObs('t3', 1003, 'agy',    uAgyOwn,    '');
+    writeFileSync(join(mock, 'ls.json'), JSON.stringify({ terminals: [
+      { address: 't1', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t01' },
+      { address: 't2', parent: 't0', state: 'finished', agent: 'codex',  name: 'task-p-t02' },
+      { address: 't3', parent: 't0', state: 'finished', agent: 'agy',    name: 'task-p-t03' },
+    ] }));
+    const getMap = {
+      t1: { state: 'finished', created_ms: 1001, turn: 3, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', '--', prompt] },
+      t2: { state: 'finished', created_ms: 1002, turn: 2, status: { state: 'done' }, cwd: proj, argv: ['codex.exe', '--no-daemon', prompt] },
+      t3: { state: 'finished', created_ms: 1003, turn: 4, status: { state: 'done' }, cwd: proj, argv: ['agy.exe', '--mode', 'auto', '-i', prompt] },
+    };
+    const customBin = join(dir, 'bin'); mkdirSync(customBin);
+    writeFileSync(join(customBin, 'hc.cmd'), '@node "%~dp0m.mjs" %*\r\n@exit /b %errorlevel%\r\n');
+    writeFileSync(join(customBin, 'hc'), '#!/bin/sh\nexec node "$(dirname "$0")/m.mjs" "$@"\n');
+    if (!IS_WIN) chmodSync(join(customBin, 'hc'), 0o755);
+    writeFileSync(join(customBin, 'm.mjs'), `
+      const [cmd, addr] = process.argv.slice(2);
+      const ls = ${JSON.stringify({ terminals: [
+        { address: 't1', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t01' },
+        { address: 't2', parent: 't0', state: 'finished', agent: 'codex',  name: 'task-p-t02' },
+        { address: 't3', parent: 't0', state: 'finished', agent: 'agy',    name: 'task-p-t03' },
+      ] })};
+      const mp = ${JSON.stringify(getMap)};
+      if (cmd === 'ls') console.log(JSON.stringify(ls));
+      else if (cmd === 'get') console.log(JSON.stringify(mp[addr]));
+    `);
+    const env = { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome, PATH: `${customBin}${delimiter}${process.env.PATH}`, TEMP: t, TMP: t, LOCALAPPDATA: join(dir, 'localapp'), AGENTKIT_TEST_MODE: '1', AGENTKIT_HC_SESSIONS_DIR: sessDir };
+    const rList = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0'], { encoding: 'utf8', env });
+    const rApp  = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0', '-Apply', '-Permanent', '-Groups', 'agy,claude,codex,files,hc'], { encoding: 'utf8', env });
+    return rList.status === 0 && rApp.status === 0
+      && !existsSync(join(claudeDir, `${uClaudeOwn}.jsonl`))
+      && !existsSync(join(fakeHome, '.claude', 'file-history', uClaudeOwn))
+      && existsSync(join(claudeDir, `${uClaudeOther}.jsonl`))
+      && !existsSync(codexFile)
+      && !existsSync(agyDb)
+      && readdirSync(sessDir).length === 0;   // records of removed conversations are dropped too
+  }],
+  ['hc-sessions: 자식 터미널보다 먼저 만들어진 대화(터미널 안에서 /resume으로 불러온 옛 대화)는 보존', () => {
+    const dir = join(TMP, 'hcsess-older'), proj = join(dir, 'proj'), h = join(proj, 'handoff'), t = join(dir, 'temp'), fakeHome = join(dir, 'home'), sessDir = join(dir, 'hc-sessions');
+    mkdirSync(h, { recursive: true }); mkdirSync(t); mkdirSync(sessDir, { recursive: true });
+    const prompt = `Read ${join(h, 'T01.md')} and follow it.`;
+    const claudeDir = join(fakeHome, '.claude', 'projects', proj.replace(/[\\/]+$/, '').replace(/[^A-Za-z0-9]/g, '-'));
+    mkdirSync(claudeDir, { recursive: true });
+    const uOld = '55555555-5555-4555-8555-555555555555';
+    const transcript = join(claudeDir, `${uOld}.jsonl`);
+    writeFileSync(transcript, JSON.stringify({ type: 'user', message: { content: 'an older conversation' } }) + '\n');
+    const born = Date.now() + 3600_000;   // the terminal was created an hour after the conversation file
+    writeFileSync(join(sessDir, `${Buffer.from('t1').toString('hex')}__${uOld}.json`),
+      JSON.stringify({ address: 't1', createdMs: born, parent: 't0', provider: 'claude', sessionId: uOld, transcriptPath: transcript, cwd: proj, resumed: false }));
+    const customBin = join(dir, 'bin'); mkdirSync(customBin);
+    writeFileSync(join(customBin, 'hc.cmd'), '@node "%~dp0m.mjs" %*\r\n@exit /b %errorlevel%\r\n');
+    writeFileSync(join(customBin, 'hc'), '#!/bin/sh\nexec node "$(dirname "$0")/m.mjs" "$@"\n');
+    if (!IS_WIN) chmodSync(join(customBin, 'hc'), 0o755);
+    writeFileSync(join(customBin, 'm.mjs'), `
+      const [cmd] = process.argv.slice(2);
+      if (cmd === 'ls') console.log(JSON.stringify(${JSON.stringify({ terminals: [{ address: 't1', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t01' }] })}));
+      else if (cmd === 'get') console.log(JSON.stringify(${JSON.stringify({ state: 'finished', created_ms: born, turn: 3, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', '--', prompt] })}));
+    `);
+    const env = { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome, PATH: `${customBin}${delimiter}${process.env.PATH}`, TEMP: t, TMP: t, LOCALAPPDATA: join(dir, 'localapp'), AGENTKIT_TEST_MODE: '1', AGENTKIT_HC_SESSIONS_DIR: sessDir };
+    const rList = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0'], { encoding: 'utf8', env });
+    spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0', '-Apply', '-Permanent', '-Groups', 'agy,claude,codex,files,hc'], { encoding: 'utf8', env });
+    return rList.status === 0 && /KEEP\s+claude conversation 55555555-.*older than the terminal/.test(rList.stdout) && existsSync(transcript);
+  }],
+  ['hc-sessions 파괴 방지(H1·H2·H4): 주소 재사용(created_ms 불일치)·부모 공유 세션·--resume 실행·제공자 불일치는 모두 보존하고 폴백으로 되살리지 않음', () => {
+    const dir = join(TMP, 'hcsess-safe'), proj = join(dir, 'proj'), h = join(proj, 'handoff'), t = join(dir, 'temp'), fakeHome = join(dir, 'home'), sessDir = join(dir, 'hc-sessions');
+    mkdirSync(h, { recursive: true }); mkdirSync(t); mkdirSync(sessDir, { recursive: true });
+    const slug = proj.replace(/[\\/]+$/, '').replace(/[^A-Za-z0-9]/g, '-');
+    const claudeDir = join(fakeHome, '.claude', 'projects', slug);
+    const codexSess = join(fakeHome, '.codex', 'sessions');
+    mkdirSync(claudeDir, { recursive: true }); mkdirSync(codexSess, { recursive: true });
+    const uOldReusedAddr = 'aaaaaaaa-1111-4111-8111-111111111111';
+    const uSharedParent  = 'bbbbbbbb-2222-4222-8222-222222222222';
+    const uResumedChild  = 'cccccccc-3333-4333-8333-333333333333';
+    const uMismatchProv  = 'dddddddd-4444-4444-8444-444444444444';
+    const pShared = 'Read shared prompt and follow it.';
+    const pMismatch = 'Read mismatch prompt and follow it.';
+    for (const [u, pr] of [[uOldReusedAddr, 'x'], [uSharedParent, pShared], [uResumedChild, 'r'], [uMismatchProv, pMismatch]]) {
+      writeFileSync(join(claudeDir, `${u}.jsonl`), JSON.stringify({ type: 'user', message: { content: pr } }) + '\n');
+    }
+    const writeObs = (fn, obj) => writeFileSync(join(sessDir, `${fn}.json`), JSON.stringify(obj));
+    // 1) t9 old instance (createdMs: 1000) vs current t9 (created_ms: 1030 — reused 30ms later!)
+    writeObs(`old__${uOldReusedAddr}`, { address: 't9', createdMs: 1000, parent: 't0', provider: 'claude', sessionId: uOldReusedAddr, transcriptPath: '', cwd: proj, resumed: false });
+    // 2) Shared between child t10 and parent t0 -> must NOT be deleted even via Find-ClaudeTranscript fallback!
+    writeObs(`c10__${uSharedParent}`, { address: 't10', createdMs: 2000, parent: 't0', provider: 'claude', sessionId: uSharedParent, transcriptPath: '', cwd: proj, resumed: false });
+    writeObs(`p0__${uSharedParent}`,  { address: 't0',  createdMs: 500,  parent: '',   provider: 'claude', sessionId: uSharedParent, transcriptPath: '', cwd: proj, resumed: false });
+    // 3) Child t11 started with --resume
+    writeObs(`c11__${uResumedChild}`, { address: 't11', createdMs: 3000, parent: 't0', provider: 'claude', sessionId: uResumedChild, transcriptPath: '', cwd: proj, resumed: true });
+    // 4) Child t12 is claude, but record says provider='codex' -> mismatch must NOT resurrect via prompt fallback!
+    writeObs(`c12__${uMismatchProv}`, { address: 't12', createdMs: 4000, parent: 't0', provider: 'codex',  sessionId: uMismatchProv, transcriptPath: '', cwd: proj, resumed: false });
+    const terminals = [
+      { address: 't9',  parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t09' },
+      { address: 't10', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t10' },
+      { address: 't11', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t11' },
+      { address: 't12', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t12' },
+    ];
+    const mp = {
+      t9:  { state: 'finished', created_ms: 1030, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', 'no-match-prompt'] },
+      t10: { state: 'finished', created_ms: 2000, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', pShared] },
+      t11: { state: 'finished', created_ms: 3000, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', '--resume', uResumedChild] },
+      t12: { state: 'finished', created_ms: 4000, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', pMismatch] },
+    };
+    const customBin = join(dir, 'bin'); mkdirSync(customBin);
+    writeFileSync(join(customBin, 'hc.cmd'), '@node "%~dp0m.mjs" %*\r\n@exit /b %errorlevel%\r\n');
+    writeFileSync(join(customBin, 'hc'), '#!/bin/sh\nexec node "$(dirname "$0")/m.mjs" "$@"\n');
+    if (!IS_WIN) chmodSync(join(customBin, 'hc'), 0o755);
+    writeFileSync(join(customBin, 'm.mjs'), `
+      const [cmd, addr] = process.argv.slice(2);
+      if (cmd === 'ls') console.log(${JSON.stringify(JSON.stringify({ terminals }))});
+      else if (cmd === 'get') console.log(JSON.stringify((${JSON.stringify(mp)})[addr]));
+    `);
+    const env = { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome, PATH: `${customBin}${delimiter}${process.env.PATH}`, TEMP: t, TMP: t, LOCALAPPDATA: join(dir, 'localapp'), AGENTKIT_TEST_MODE: '1', AGENTKIT_HC_SESSIONS_DIR: sessDir };
+    const rList = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0'], { encoding: 'utf8', env });
+    const m = JSON.parse(readFileSync(join(t, 'agent-cleanup', 'mine-t0.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const listedPaths = m.Items.flatMap(i => i.Paths || []);
+    return rList.status === 0 && listedPaths.length === 0
+      && /KEEP .*shared or resumed/.test(rList.stdout)
+      && /KEEP .*started with resume/.test(rList.stdout)
+      && /KEEP .*provider\/record mismatch/.test(rList.stdout);
+  }],
+  ['hc-sessions 목록-적용 사이 경합 방지(H3): ① 목록 뒤 터미널 주소 교체(created_ms 변경) 시 전체 STOP, ② 목록 뒤 부모가 대화 재개 시 SKIP 보존, ③ 살아있는 터미널 제외(-Ids로 대화만 선택) 시 SKIP 보존', () => {
+    const dir = join(TMP, 'hcsess-toctou'), proj = join(dir, 'proj'), t = join(dir, 'temp'), fakeHome = join(dir, 'home'), sessDir = join(dir, 'hc-sessions');
+    mkdirSync(proj, { recursive: true }); mkdirSync(t); mkdirSync(sessDir, { recursive: true });
+    const slug = proj.replace(/[\\/]+$/, '').replace(/[^A-Za-z0-9]/g, '-');
+    const claudeDir = join(fakeHome, '.claude', 'projects', slug);
+    mkdirSync(claudeDir, { recursive: true });
+    const u1 = 'eeeeeeee-1111-4111-8111-111111111111';
+    const f1 = join(claudeDir, `${u1}.jsonl`);
+    writeFileSync(f1, '{"type":"user","message":{"content":"x"}}\n');
+    writeFileSync(join(sessDir, `c1__${u1}.json`), JSON.stringify({ address: 't1', createdMs: 5000, parent: 't0', provider: 'claude', sessionId: u1, transcriptPath: f1, cwd: proj, resumed: false }));
+    const stateFile = join(dir, 'hc-state.json');
+    writeFileSync(stateFile, JSON.stringify({ state: 'live', created_ms: 5000, turn: 2, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', 'x'] }));
+    const customBin = join(dir, 'bin'); mkdirSync(customBin);
+    writeFileSync(join(customBin, 'hc.cmd'), '@node "%~dp0m.mjs" %*\r\n@exit /b %errorlevel%\r\n');
+    writeFileSync(join(customBin, 'hc'), '#!/bin/sh\nexec node "$(dirname "$0")/m.mjs" "$@"\n');
+    if (!IS_WIN) chmodSync(join(customBin, 'hc'), 0o755);
+    writeFileSync(join(customBin, 'm.mjs'), `
+      import { readFileSync, appendFileSync } from 'node:fs';
+      const [cmd, addr] = process.argv.slice(2);
+      appendFileSync(${JSON.stringify(join(dir, 'calls.txt'))}, cmd + ' ' + addr + '\\n');
+      if (cmd === 'ls') console.log(JSON.stringify({ terminals: [{ address: 't1', parent: 't0', state: 'live', agent: 'claude', name: 'task-p-t01' }] }));
+      else if (cmd === 'get') console.log(readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
+    `);
+    const env = { ...process.env, USERPROFILE: fakeHome, HOME: fakeHome, PATH: `${customBin}${delimiter}${process.env.PATH}`, TEMP: t, TMP: t, LOCALAPPDATA: join(dir, 'localapp'), AGENTKIT_TEST_MODE: '1', AGENTKIT_HC_SESSIONS_DIR: sessDir };
+    spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0'], { encoding: 'utf8', env });
+    // Case ③: Select ONLY item 1 (claude conversation) while leaving live terminal t1 (item 2) unselected -> SKIP!
+    const rPartial = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0', '-Apply', '-Permanent', '-Ids', '1'], { encoding: 'utf8', env });
+    const partialSafe = rPartial.status === 0 && existsSync(f1) && /still live and was not selected/.test(rPartial.stdout);
+    // Case ①: Replace t1 with a new terminal (`created_ms` 5000 -> 6000) -> STOP with zero kill/rm!
+    writeFileSync(stateFile, JSON.stringify({ state: 'live', created_ms: 6000, turn: 2, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', 'x'] }));
+    const rReplaced = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0', '-Apply', '-Permanent', '-Groups', 'claude,hc'], { encoding: 'utf8', env });
+    const replacedSafe = rReplaced.status === 1 && existsSync(f1) && /STOP .*created_ms changed/.test(rReplaced.stdout);
+    // Case ②: Restore finished t1 (`created_ms` 5000), re-list, then parent t0 resumes u1 before -Apply -> conversation SKIPped!
+    writeFileSync(stateFile, JSON.stringify({ state: 'finished', created_ms: 5000, turn: 2, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', 'x'] }));
+    spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0'], { encoding: 'utf8', env });
+    writeFileSync(join(sessDir, `p0__${u1}.json`), JSON.stringify({ address: 't0', createdMs: 100, parent: '', provider: 'claude', sessionId: u1, transcriptPath: f1, cwd: proj, resumed: true }));
+    const rResumedAfter = spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'cleanup.ps1'), '-Parent', 't0', '-Apply', '-Permanent', '-Groups', 'claude,hc'], { encoding: 'utf8', env });
+    const resumedAfterSafe = rResumedAfter.status === 0 && existsSync(f1) && /resumed in another terminal since listing/.test(rResumedAfter.stdout);
+    return partialSafe && replacedSafe && resumedAfterSafe;
+  }],
 ];
 let bad = 0;
 for (const [name, fn] of cases) {

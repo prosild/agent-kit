@@ -623,5 +623,6 @@ if (-not $Accept) {
 }
 if ($Accept -and $result -eq 'PASS') { Write-Json $acceptedPath $record }
 $summary | Write-Output
-if ($why.Count -and $code -eq 0) { exit 1 }
+# Exit 3 is reserved for RESULT: NONE (no verify command): a failing command that happens to exit 3 reports 1.
+if ($why.Count -and ($code -eq 0 -or $code -eq 3)) { exit 1 }
 exit $code

@@ -95,7 +95,9 @@ if ($defaultsFile -and (Test-Path -LiteralPath $defaultsFile -PathType Leaf -Err
 $hookSuffix = if ($hookIssues.Count) { " [hooks: WARN $($hookIssues -join '; ')]" } else { '' }
 $defaultSuffix = if ($defaultIssues.Count) { " [defaults: WARN retired model ID in local-defaults.json: $($defaultIssues -join ', ')]" } else { '' }
 $diff = @($now.Keys | Where-Object {
-    if ($now[$_] -eq 'not-found' -and (-not $old[$_] -or $old[$_] -eq 'not-found' -or $readFile -eq $baseFile)) { $false }
+    # 'unknown' = the tool is there but its version could not be read (e.g. blocked by a sandbox): not a version change.
+    if ($now[$_] -eq 'unknown') { $false }
+    elseif ($now[$_] -eq 'not-found' -and (-not $old[$_] -or $old[$_] -eq 'not-found' -or $readFile -eq $baseFile)) { $false }
     else { $old[$_] -ne $now[$_] }
 } | ForEach-Object { "$_ $(if ($old[$_]) { $old[$_] } else { '?' }) -> $($now[$_])" })
 if ($diff.Count) { Write-Output ("TOOLS: CHANGED " + ($diff -join '; ') + " (tell the user and continue; re-check only when the user asks)" + $hookSuffix + $defaultSuffix) }

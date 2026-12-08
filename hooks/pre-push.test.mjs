@@ -89,7 +89,6 @@ const cases = [
     writeFileSync(hook, readFileSync(hook, 'utf8').replace(/\n/g, '\r\n'));
     return /PRE-PUSH: updated/.test(init('-GitSetup', '-Target', REPO)) && !readFileSync(hook, 'utf8').includes('\r');
   }],
-  ['옛 이름 -ExcludeOnly도 동작', () => /PRE-PUSH: already present/.test(init('-ExcludeOnly', '-Target', REPO))],
   ['-Base 저장, 다른 값은 보존', () => /submission=pr, protectedBranches=main, base=origin\/main \(was -\)/.test(init('-GitSetup', '-Base', 'origin/main', '-Target', REPO)) && cfg('agentkit.base', REPO) === 'origin/main'],
   ['pr 기본값: origin/HEAD의 브랜치(develop)', () => /protectedBranches=develop \(was -\)/.test(init('-GitSetup', '-Submission', 'pr', '-Target', DEV))],
   ['차단: develop 보호', () => { git([...id, 'commit', '-q', '--allow-empty', '-m', 'more'], DEV); return blocked(push(['feat:develop'], DEV)); }],
@@ -333,18 +332,16 @@ const cases = [
     return r1.status === 0 && ag1.includes('MyDesigner/v1 line2') && ag1.includes(`Worker at ${kitPosix}`) && !ag1.includes('<agent-kit>')
       && r2.status === 0 && /DEFAULTS: WARN invalid JSON/.test(r2.stdout);
   }],
-  ['기존 프로젝트 재실행: 옮겨진 옛 agent-kit 절대경로 및 skills/antigravity-delegate/ 경로 자동 갱신', () => {
+  ['기존 프로젝트 재실행: 옮겨진 옛 agent-kit 절대경로 자동 갱신', () => {
     const P = `${TMP}/legacy-proj`; mkdirSync(P);
     initR('-Target', P, '-NoGit');
     const wf = `${P}/agent-roles/WORKER.md`;
     const kitPosix = KIT.replace(/\\/g, '/').replace(/\/+$/, '');
     writeFileSync(wf, readFileSync(wf, 'utf8')
-      .replace('/skills/agent-delegate/', '/skills/antigravity-delegate/')
       .replaceAll(kitPosix, 'D:/old-location/agent-kit'));
     const r = initR('-Target', P, '-NoGit');
     const updated = readFileSync(wf, 'utf8');
     return r.status === 0 && /UPDATED \(placeholders\/paths refreshed\): agent-roles\/WORKER\.md/.test(r.stdout)
-      && updated.includes('/skills/agent-delegate/') && !updated.includes('/skills/antigravity-delegate/')
       && updated.includes(`${kitPosix}/verify.ps1`) && !updated.includes('D:/old-location/agent-kit');
   }],
   ['check-tools 훅 무결성 점검: 미치환 <agent-kit>, guard.mjs 누락, disableAllHooks 비활성화 시 WARN 출력', () => {

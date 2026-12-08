@@ -1,6 +1,6 @@
 # Claude Code (`claude`) 전용 명세 — 필요할 때 해당 도구만 읽는다
 
-- 확인 기준: `claude 2.1.330` (`tool-versions.txt` 동기화, 2026-12-01 `claude --help` 및 Claude 자체 조사 대조).
+- 확인 기준: `claude 2.1.332` (`tool-versions.txt` 동기화, 2026-12-08 `claude --help` 및 Claude 자체 조사 대조).
 - 도움말·공식 문서에 없는 옵션은 쓰지 않는다(`PRINCIPLES.md` 12). 이 파일 갱신은 Claude 세션이 직접 `--help`·공식 문서를 확인해 수행한다(`RUNBOOK.md` 14절).
 
 ## 1. 실행 형식과 권한 규칙
@@ -28,5 +28,6 @@
 
 ## 3. 세션 저장·정리와 `guard.mjs` 연결점
 - 저장 위치: `~/.claude/projects/<경로치환>/<세션ID>.jsonl`(및 동명 폴더), `~/.claude/file-history/<세션ID>`, `~/.claude/session-env/<세션ID>` (`cleanup.ps1`이 `memory`·`settings.json`을 보호하며 휴지통으로 정리).
+- 자식 세션 추적: 명령줄에 `--session-id`를 수동 주입하지 않고(3사 비호환·명령 치환 승인 마찰 방지), `guard.mjs`가 `PreToolUse`의 `session_id`를 `hc` 터미널 `created_ms`와 함께 `hc-sessions/`에 기록해 `cleanup.ps1 -Parent`가 정확히 정리한다(재개·공유 세션 보존, 미관측 옛 세션만 첫 프롬프트 폴백).
 - 네이티브 `claude purge [path]`는 세션 단위가 아니라 프로젝트 전체 데이터와 `~/.claude.json` 신뢰 항목까지 지우므로 키트 기본 정리에 쓰지 않는다 `[help]`.
 - `guard.mjs` 차단 우회 수단: `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `bypassPermissions`, `--bare`(`CLAUDE_CODE_SIMPLE=1`), `--safe-mode`(`CLAUDE_CODE_SAFE_MODE=1`), `--restricted`, `user`가 빠지거나 빈 `--setting-sources`, `disableAllHooks: true` `[help, guard.mjs]`.

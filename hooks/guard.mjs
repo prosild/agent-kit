@@ -15,8 +15,13 @@ const SECRET_DIR = /(^|[\\/])(\.codex[\\/]auth\.json|\.aws[\\/]credentials|\.doc
 // Non-secret env templates, source/doc files, and committed non-local `.env.test` / `.env.ci` defaults.
 const SECRET_OK = /(\.env(\.[\w-]+)*\.(example|sample|template|defaults|dist|schema|md|ts|js|mjs|cjs)|(^|[\\/])\.env\.(test|ci))$/i;
 // Permission & hook-bypass flags across Claude, Codex, and Antigravity (including Claude's --bare / --safe-mode / --restricted /
-// user-less or empty --setting-sources and Codex's --ignore-user-config / --ignore-rules, which skip user settings/rules).
-const BYPASS = /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--dangerously-bypass-hook-trust|--permission-mode[ =]+["']?bypassPermissions|defaultMode["'\s:=]+bypassPermissions|--no-parent\b|--yolo\b|--bare\b|--safe-mode\b|--restricted\b|--ignore-user-config\b|--ignore-rules\b|--setting-sources(?:[ =]+)(?:["']{2}(?=\s|$)|["']?(?![^"'\s]*\buser\b)[a-z,]+)|(^|\s)(-s|--sandbox)[ =]+["']?danger-full-access|(^|\s)(-a|--ask-for-approval)[ =]+["']?never\b|approval_policy\s*=\s*["']?never|sandbox_mode\s*=\s*["']?danger-full-access|features\.(?:codex_)?hooks\s*=\s*["']?false|--disable[ =]+["']?(?:codex_)?hooks\b|disableAllHooks\\?["'\s:=]+true/i;
+// user-less or empty --setting-sources, Codex's --ignore-user-config / --ignore-rules, which skip user settings/rules,
+// `codex features disable hooks`, and `codex exec --trust`, which stores project trust without the user).
+const BYPASS = /--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--dangerously-bypass-approvals-and-sandbox|--dangerously-bypass-hook-trust|--permission-mode[ =]+["']?bypassPermissions|defaultMode["'\s:=]+bypassPermissions|--no-parent\b|--yolo\b|--bare\b|--safe-mode\b|--restricted\b|--ignore-user-config\b|--ignore-rules\b|--setting-sources(?:[ =]+)(?:["']{2}(?=\s|$)|["']?(?![^"'\s]*\buser\b)[a-z,]+)|(^|\s)(-s|--sandbox)[ =]+["']?danger-full-access|(^|\s)(-a|--ask-for-approval)[ =]+["']?never\b|approval_policy\s*=\s*["']?never|sandbox_mode\s*=\s*["']?danger-full-access|features\.(?:codex_)?hooks\s*=\s*["']?false|--disable[ =]+["']?(?:codex_)?hooks\b|\bfeatures\s+disable\s+["']?(?:codex_)?hooks\b|--trust(?![\w-])|disableAllHooks\\?["'\s:=]+true/i;
+// Flags in BYPASS that ordinary tools also use (`git clone --bare`, `wget --no-parent`, a project script's `--restricted`).
+// They count as a bypass only when the command line actually names an agent CLI or is an `hc run`.
+const BYPASS_AMBIGUOUS = /--no-parent\b|--bare\b|--safe-mode\b|--restricted\b|--trust(?![\w-])/gi;
+const AGENT_WORD = /(^|[\s"'`\\/@=])(claude(?:-code)?|codex|agy|antigravity|gemini)(?:\.(?:exe|cmd|ps1|[cm]?js))?(?=$|[\s"'`@])/i;
 const READERS = /^(cat|type|head|tail|less|more|gc|get-content|import-csv|convertfrom-stringdata|select-string|sls|copy|copy-item|cp|scp|mv|move|move-item|ren|rename-item|curl|base64|grep|rg|findstr|awk|sed|diff|certutil|xxd|od|strings|sort|nl|tac|node|python|python3|py|powershell|pwsh)$/i;
 const MUTATORS = /^(rm|del|erase|rd|rmdir|remove-item|ri|mv|move|move-item|mi|ren|rename|rename-item|rni|new-item|ni|set-content|sc|add-content|ac|clear-content|clc|out-file|tee|tee-object|truncate|cp|copy|copy-item|cpi)$/i;
 
@@ -77,6 +82,79 @@ function atomicWriteJson(path, obj) {
   }
 }
 
+// ---- Herdr terminal -> native CLI session UUID observation (1 file per (hcId, sessionId), zero lock contention) ----
+const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function defaultHcSessionsDir() {
+  const base = process.platform === 'win32'
+    ? (process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'))
+    : (process.env.XDG_CACHE_HOME && process.env.XDG_CACHE_HOME.startsWith('/') ? process.env.XDG_CACHE_HOME : join(homedir(), '.cache'));
+  return join(base, 'agent-kit', 'hc-sessions');
+}
+function hcSessionsDir() {
+  if (process.env.AGENT_GUARD_TEST) return process.env.AGENTKIT_HC_SESSIONS_DIR || null;
+  return defaultHcSessionsDir();
+}
+function argvLooksResumed(argv) {
+  if (!Array.isArray(argv) || !argv.length) return false;
+  const uw = unwrapWrapperTokens(argv.map(String), 0);
+  const exe = verbOf(uw[0] || '').toLowerCase();
+  const rest = uw.slice(1).map((x) => norm(x));
+  if (exe === 'codex' && /^(resume|fork)$/i.test(rest[0] || '')) return true;
+  return rest.some((t) => /^(-r|--resume|-c|--continue|--conversation)(?:=|$)/i.test(t));
+}
+function rememberHcTerminalSession(rawEv) {
+  try {
+    const dir = hcSessionsDir();
+    if (!dir || !rawEv || typeof rawEv !== 'object') return;
+    const hcId = String(process.env.HC_TERMINAL_ID || '').trim();
+    if (!hcId) return;
+    // Do not attribute a headless child (`AGENTKIT_ROLE=sub-...` / `sub:...`) to an inherited parent HC_TERMINAL_ID.
+    const roleEnv = String(process.env.AGENTKIT_ROLE || '').trim();
+    if (/^(sub-[a-z0-9_.-]+-(?:review|research)-\d+|sub:[a-z0-9_.-]+)$/i.test(roleEnv)) return;
+    const isAgy = Boolean(rawEv.toolCall);
+    const sessionId = String(isAgy ? (rawEv.conversationId || '') : (rawEv.session_id || '')).trim().toLowerCase();
+    if (!UUID_RX.test(sessionId)) return;
+    const transcriptPath = String(isAgy ? (rawEv.transcriptPath || '') : (rawEv.transcript_path || '')).trim();
+    const safeHc = Buffer.from(hcId, 'utf8').toString('hex');
+    const recordFile = join(dir, `${safeHc}__${sessionId}.json`);
+    if (existsSync(recordFile)) return;
+    const t = hcGetTerminal(hcId);
+    const canonicalAddr = (typeof t?.address === 'string' && t.address.trim()) ? t.address.trim() : hcId;
+    const canonicalHex = Buffer.from(canonicalAddr, 'utf8').toString('hex');
+    const finalFile = join(dir, `${canonicalHex}__${sessionId}.json`);
+    if (finalFile !== recordFile && existsSync(finalFile)) return;
+    let provider = isAgy ? 'agy' : '';
+    if (!provider) {
+      if (/[\\/]\.codex[\\/]/i.test(transcriptPath)) provider = 'codex';
+      else if (/[\\/]\.claude[\\/]/i.test(transcriptPath)) provider = 'claude';
+      else {
+        const hint = [t?.status?.app, t?.agent, ...(Array.isArray(t?.argv) ? t.argv : []), ...(Array.isArray(t?.foreground?.argv) ? t.foreground.argv : [])].join(' ');
+        if (/\bcodex\b/i.test(hint)) provider = 'codex';
+        else if (/\bclaude\b/i.test(hint)) provider = 'claude';
+      }
+    }
+    if (!provider) return;
+    const resumed = argvLooksResumed(t?.argv) || argvLooksResumed(t?.foreground?.argv);
+    const now = Date.now();
+    const rec = {
+      address: canonicalAddr,
+      createdMs: typeof t?.created_ms === 'number' ? t.created_ms : null,
+      parent: typeof t?.parent === 'string' ? t.parent : '',
+      provider,
+      sessionId,
+      transcriptPath,
+      cwd: typeof rawEv.cwd === 'string' ? rawEv.cwd : '',
+      resumed,
+      recordedMs: now,
+    };
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${finalFile}.${process.pid}.${now}.tmp`;
+    writeFileSync(tmp, JSON.stringify(rec) + '\n');
+    try { renameSync(tmp, finalFile); }
+    catch { try { unlinkSync(tmp); } catch {} }
+  } catch {}
+}
+
 // ---- Antigravity sub-session scope (persisted by conversationId across follow-up turns) ---------------------------
 function agySessionCachePath() {
   if (process.env.AGENT_GUARD_TEST) return null;
@@ -114,7 +192,7 @@ function recallAgySubSession(convId) {
 
 function subSession(ev) {
   const input = String(ev.lastUserInput || '');
-  const m = /handoff[\\/]((?:sub|agy)-[a-z0-9_.-]+-(?:review|research|flash)-\d+)\.md(?![\w.-])/i.exec(input);
+  const m = /handoff[\\/](sub-[a-z0-9_.-]+-(?:review|research)-\d+)\.md(?![\w.-])/i.exec(input);
   if (m) {
     const stem = m[1].toLowerCase();
     const anchored = /^\s*(?:\/[\w-]+\s+)?(?:<hc\b[^>]*>\s*)?["'`]*Read\s/i.test(input);
@@ -184,14 +262,14 @@ const GLOBAL_AGENT_FILES = [
   '.claude/settings.json', '.claude/settings.local.json',
   '.codex/hooks.json', '.codex/config.toml',
   '.gemini/config/hooks.json', '.gemini/config/skills.json', '.gemini/config/plugins.json',
-  '.gemini/config/mcp_config.json', '.gemini/config/config.json',
+  '.gemini/config/mcp_config.json', '.gemini/config/config.json', '.gemini/config/rules.json',
   '.gemini/antigravity-cli/settings.json',
 ].map((f) => absPath(HOME, f));
 const GLOBAL_AGENT_DIRS = [
   '.codex/rules', '.claude/skills', '.claude/agents', '.claude/plugins',
-  '.agents/skills', '.gemini/config/skills', '.gemini/config/plugins', '.gemini/config/sidecars',
+  '.agents/skills', '.gemini/config/skills', '.gemini/config/plugins', '.gemini/config/sidecars', '.gemini/config/rules',
 ].map((d) => absPath(HOME, d));
-const PROJECT_CFG_RX = /(^|\/)(\.claude\/(settings[^/]*\.json|hooks(\/|$)|agents(\/|$)|plugins(\/|$)|rules(\/|$)|commands(\/|$))|\.mcp\.json|\.codex(\/|$)|\.gemini(\/|$)|[_.]agents?\/(hooks\.json|plugins\.json|skills\.json|rules(\/|$)|skills(\/|$)|plugins(\/|$)))/;
+const PROJECT_CFG_RX = /(^|\/)(\.claude\/(settings[^/]*\.json|hooks(\/|$)|agents(\/|$)|plugins(\/|$)|rules(\/|$)|commands(\/|$))|\.mcp\.json|\.codex(\/|$)|\.gemini(\/|$)|[_.]agents?\/(hooks\.json|plugins\.json|skills\.json|rules\.json|rules(\/|$)|skills(\/|$)|plugins(\/|$)))/;
 
 function inDir(ap, dir) { return ap === dir || ap.startsWith(dir + '/'); }
 function inKit(ap) { return inDir(ap, KIT) || inDir(ap, KIT_REAL); }
@@ -212,7 +290,7 @@ function protectedWrite(cwd, p, keepsGuard, isDirDeleteOrMove = false, base = cw
   };
   // Review reports are written by the review session only: a worker (the reviewed side) never writes one, and a
   // sub-session never writes another review's report.
-  const rev = /\/handoff\/((?:sub|agy)-[a-z0-9_.-]+-review-\d+)(?:-report\.md|\/\1-report\.md)$/.exec(ap);
+  const rev = /\/handoff\/(sub-[a-z0-9_.-]+-review-\d+)(?:-report\.md|\/\1-report\.md)$/.exec(ap);
   if (rev) {
     const caller = callerInfo();
     const subStem = activeAgySub?.stem || caller.subStem;
@@ -223,9 +301,9 @@ function protectedWrite(cwd, p, keepsGuard, isDirDeleteOrMove = false, base = cw
   // Designer-owned instruction and memory files at a kit project root (the folder that holds agent-roles/ and
   // SESSION_HANDOFF.md): every later session loads them, so workers and sub-sessions never write them.
   const rawAbs = resolve(base || process.cwd(), np);
-  const own = /^(.*)[\\/](?:AGENTS\.md|SPEC\.md|SESSION_HANDOFF\.md)$/i.exec(rawAbs) || /^(.*)[\\/]agent-roles[\\/][^\\/]+$/i.exec(rawAbs);
+  const own = /^(.*)[\\/](?:AGENTS\.md|CLAUDE\.md|SPEC\.md|SESSION_HANDOFF\.md)$/i.exec(rawAbs) || /^(.*)[\\/]agent-roles[\\/][^\\/]+$/i.exec(rawAbs);
   if (own && existsSync(join(own[1], 'agent-roles')) && existsSync(join(own[1], 'SESSION_HANDOFF.md')) && isWorkerOrSub()) {
-    return `작업자·하위 세션에서 설계자 소유 지침 파일 변경 (${p}). AGENTS.md·SPEC.md·SESSION_HANDOFF.md·agent-roles/는 설계자만 고친다`;
+    return `작업자·하위 세션에서 설계자 소유 지침 파일 변경 (${p}). AGENTS.md·CLAUDE.md·SPEC.md·SESSION_HANDOFF.md·agent-roles/는 설계자만 고친다`;
   }
   if (/(^|\/)\.git\/(hooks(\/|$)|config$)/.test(ap) || /(^|\/)\.git\/(hooks(\/|$)|config$)/.test(rp)) {
     return `Git 훅·설정 파일 변경 (${p}). pre-push 훅은 init.ps1이 설치한다`;
@@ -244,6 +322,12 @@ function protectedWrite(cwd, p, keepsGuard, isDirDeleteOrMove = false, base = cw
     const rfAbs = absPath(cwd, rf);
     if (ap === rfAbs || rp === rfAbs || (isDirDeleteOrMove && inDir(rfAbs, ap))) {
       return `호출 빈도 기록 파일 변경 (${p})`;
+    }
+  }
+  for (const sDir of [hcSessionsDir(), defaultHcSessionsDir()].filter(Boolean)) {
+    const sdAbs = absPath(cwd, sDir);
+    if (inDir(ap, sdAbs) || inDir(rp, sdAbs) || (isDirDeleteOrMove && (inDir(sdAbs, ap) || inDir(sdAbs, rp)))) {
+      return `세션 매핑 기록 파일 변경 (${p})`;
     }
   }
   if ((inKit(ap) || inKit(rp)) && !inKitCwd) return `다른 프로젝트 세션에서 agent-kit 파일 변경 (${p}). 키트 수정은 agent-kit 폴더 세션에서만 한다`;
@@ -567,7 +651,7 @@ function callerInfo() {
   const roleEnv = String(process.env.AGENTKIT_ROLE || '').trim();
   // Explicit sub-session role (`AGENTKIT_ROLE=sub-...`) strictly narrows privileges and overrides an inherited parent
   // HC_TERMINAL_ID without spawning `hc get`. Non-sub roleEnv values cannot clear a worker terminal's identity (`hcName`).
-  const envSub = /^((?:sub|agy)-[a-z0-9_.-]+-(?:review|research|flash)-\d+)$/i.exec(roleEnv)
+  const envSub = /^(sub-[a-z0-9_.-]+-(?:review|research)-\d+)$/i.exec(roleEnv)
     || /^sub:([a-z0-9_.-]+)$/i.exec(roleEnv);
   if (envSub) {
     const stem = envSub[1].toLowerCase();
@@ -578,7 +662,7 @@ function callerInfo() {
   const hcName = typeof t?.name === 'string' ? t.name : '';
   const parent = typeof t?.parent === 'string' ? t.parent : '';
   const name = hcName || roleEnv;
-  const sub = /^((?:sub|agy)-[a-z0-9_.-]+-(?:review|research|flash)-\d+)$/i.exec(hcName);
+  const sub = /^(sub-[a-z0-9_.-]+-(?:review|research)-\d+)$/i.exec(hcName);
   const isWorker = /^task-[a-z0-9_.-]+$/i.test(hcName) || /^(worker|task-[a-z0-9_.-]+)$/i.test(roleEnv);
   callerCache = { id, name, subStem: sub ? sub[1].toLowerCase() : null, isWorker, parent };
   return callerCache;
@@ -646,7 +730,8 @@ function enforceRateLimits(actions) {
       if (a.name && within(600_000, (e) => e.kind === 'run' && e.name === a.name).length >= 3) {
         block(`같은 이름(${a.name})의 하위 세션 실행 반복(10분 내 3회 초과) — 재시도 무한 루프 의심. 원인을 확인하고 보고하세요`);
       }
-      if (!a.direct && within(600_000, (e) => e.kind === 'run' && !e.direct).length >= 12) {
+      // Counted per calling session, like hc send: designers of separate projects running side by side do not share one budget.
+      if (!a.direct && within(600_000, (e) => e.kind === 'run' && !e.direct && (e.caller || 'default') === (a.caller || 'default')).length >= 12) {
         block('hc run 과다 호출(10분 내 12회 초과) — 무한 루프 의심. 상태를 확인하고 사용자에게 보고하세요');
       }
     } else if (a.kind === 'send' && a.target) {
@@ -729,9 +814,12 @@ function recordShape(ev) {
 }
 
 function checkInlineCodeTokens(cwd, codeText, checkProtected = true) {
-  const cleaned = String(codeText || '').replace(/--(env-file|cacert|cafile|capath|cert|key|public-key|private-key|ssl-key|ssl-cert|tls-key|tls-cert)(=|\s+)\S+/gi, ' ');
+  const cleaned = String(codeText || '')
+    .replace(/--(env-file|cacert|cafile|capath|cert|key|public-key|private-key|ssl-key|ssl-cert|tls-key|tls-cert)(=|\s+)\S+/gi, ' ')
+    .replace(/\\["'`]/g, ' ');
   const mutates = /\b(writeFileSync|writeFile|appendFileSync|copyFileSync|unlinkSync|rmSync|rmdirSync|renameSync|WriteAllText|WriteAllLines|WriteAllBytes|AppendAllText|Delete|Move|Copy|open\s*\([^)]*['"][wa+])/i.test(cleaned);
   for (const tok of cleaned.split(/[\s|;&<>()=,:{}'"]+/).filter(Boolean)) {
+    if (/^[\\/]+$/.test(tok)) continue;
     if (isSecretPath(tok) && !(/\.(key|pem|p12|pfx|jks|keystore)$/i.test(norm(tok)) && !/[\\/]/.test(tok))) {
       block(`비밀 파일을 읽는 명령 (${norm(tok)})`);
     }
@@ -765,7 +853,7 @@ function isReadOnlyCliQuery(w) {
   const args = w.slice(1).map((x) => norm(x)).filter(Boolean);
   if (!args.length || args.length > 4) return false;
   if (args.every((x) => /^(--help|-h|--version|-v)$/i.test(x))) return true;
-  if (args.length === 1 && /^(models|changelog)$/i.test(args[0])) return true;
+  if (args.length === 1 && /^(models|changelog|usage)$/i.test(args[0])) return true;
   if (args[0].toLowerCase() === 'help' && args.slice(1).every((x) => /^[a-z][a-z0-9-]*$/i.test(x))) return true;
   if (/^(--help|-h)$/i.test(args.at(-1)) && args.slice(0, -1).every((x) => /^[a-z][a-z0-9-]*$/i.test(x))) return true;
   return false;
@@ -793,6 +881,7 @@ function main() {
   try { ev = JSON.parse(raw); } catch { process.exit(0); }
   if (!ev || typeof ev !== 'object') process.exit(0);
   recordShape(ev);
+  rememberHcTerminalSession(ev);
   // ---- input adapter: Claude Code & Codex (`hook_event_name`) vs Antigravity (`toolCall` protojson) ----------------
   PRE = !ev.toolCall && ev.hook_event_name === 'PreToolUse';
   let agyAuto = null;
@@ -822,11 +911,14 @@ function main() {
       if (a.Script) checkInlineCodeTokens(evCwd, String(a.Script), true);
       if (a.ScriptPath && isSecretPath(String(a.ScriptPath))) block(`비밀 파일 접근 (${a.ScriptPath})`);
     }
+    // edit_file takes one Target/Replacement pair or (agy 1.5.22+) several edits in an array argument: check them all.
+    const agyEdits = [a, ...Object.values(a).filter(Array.isArray).flat()].filter((x) => x && typeof x === 'object');
+    const agyEditText = (...keys) => agyEdits.map((e) => keys.map((k) => e[k]).find((v) => typeof v === 'string') || '').filter(Boolean).join('\n');
     const map = {
       read_file: ['Read', { file_path: a.Path }],
       view_file: ['Read', { file_path: a.Path }],
       write_file: ['Write', { file_path: a.Path, content: a.Content }],
-      edit_file: ['Edit', { file_path: a.Path, old_string: a.Target, new_string: a.Replacement }],
+      edit_file: ['Edit', { file_path: a.Path, old_string: agyEditText('Target', 'target'), new_string: agyEditText('Replacement', 'replacement') }],
       run_command: ['Bash', { command: a.CommandLine, startDir: a.Cwd }],
       grep_search: ['Grep', { path: a.SearchPath || '', glob: Array.isArray(a.Includes) ? (a.Includes[0] || '') : '' }],
       find_by_name: ['Glob', { path: a.SearchDirectory || '', pattern: a.Pattern || '' }],
@@ -941,7 +1033,8 @@ function main() {
       const hcInfo = /^hc$/i.test(verb) ? hcRunInfo(w) : null;
       const hcRun = !!hcInfo;
       const isAgentCli = /^(claude|codex|agy|antigravity|gemini)$/i.test(verb);
-      if (BYPASS.test(seg) && (LAUNCHERS.test(verb) || hcRun)) block('권한·훅 우회 플래그');
+      if (BYPASS.test(seg) && (LAUNCHERS.test(verb) || hcRun)
+          && (isAgentCli || hcRun || AGENT_WORD.test(seg) || BYPASS.test(seg.replace(BYPASS_AMBIGUOUS, ' ')))) block('권한·훅 우회 플래그');
       if (isAgentCli && !isReadOnlyCliQuery(w)) {
         const activeSub = agySub?.stem || callerInfo().subStem;
         if (activeSub) block(`하위 세션(${activeSub})은 다른 에이전트 CLI(${verb})를 실행하지 않는다`);
@@ -954,10 +1047,10 @@ function main() {
         block('hc run으로 codex를 띄울 때는 --no-daemon이 필요하다(없으면 부모 추적이 끊긴다)');
       }
       const revTarget = (hcRun && hcInfo.name) ? hcInfo.name
-        : isAgentCli ? (/(?:handoff[\\/]|AGENTKIT_ROLE\s*=\s*["']?)((?:sub|agy)-[a-z0-9_.-]*-review-\d+)(?:\.md\b|["'\s]|$)/i.exec(seg)?.[1] || '')
+        : isAgentCli ? (/(?:handoff[\\/]|AGENTKIT_ROLE\s*=\s*["']?)(sub-[a-z0-9_.-]*-review-\d+)(?:\.md\b|["'\s]|$)/i.exec(seg)?.[1] || '')
         : '';
       if (revTarget) {
-        const revCap = /^((?:sub|agy)-[a-z0-9_.-]*-review-(\d+))$/i.exec(revTarget);
+        const revCap = /^(sub-[a-z0-9_.-]*-review-(\d+))$/i.exec(revTarget);
         if (revCap && Number.parseInt(revCap[2], 10) > 4) block(`하위 검토 세션(${revCap[1]})의 누적 실행 번호가 상한(4: 빈틈 검토 2회 + 완료 전 검토 2회)을 넘었다. 상위 세션이나 사용자에게 보고한다`);
       }
       if (/^(node|python|python3|py|deno|bun|powershell|pwsh)$/i.test(verb)) {
@@ -996,11 +1089,11 @@ function main() {
           || (/^--settings$/i.test(norm(o)) && Boolean(norm(agyArgs[idx + 1] || '')) && !norm(agyArgs[idx + 1] || '').startsWith('-')));
         const promptText = (hcRun || isDirectAgyLaunch) ? extractAgyPrompt(agyArgs) : '';
         const directSubMatch = isDirectAgyLaunch
-          ? (/handoff[\\/]((?:sub|agy)-[a-z0-9_.-]*-(?:review|research)-\d+)\.md\b/i.exec(promptText)
-            || /AGENTKIT_ROLE\s*=\s*["']?((?:sub|agy)-[a-z0-9_.-]*-(?:review|research)-\d+)/i.exec(seg))
+          ? (/handoff[\\/](sub-[a-z0-9_.-]*-(?:review|research)-\d+)\.md\b/i.exec(promptText)
+            || /AGENTKIT_ROLE\s*=\s*["']?(sub-[a-z0-9_.-]*-(?:review|research)-\d+)/i.exec(seg))
           : null;
         const sub = hcRun && hcInfo.name
-          ? /^((?:sub|agy)-[a-z0-9_.-]*-(?:review|research)-\d+)$/i.exec(hcInfo.name)
+          ? /^(sub-[a-z0-9_.-]*-(?:review|research)-\d+)$/i.exec(hcInfo.name)
           : directSubMatch;
         if (sub) {
           if (!new RegExp(`handoff[\\\\/]${reEsc(sub[1])}\\.md`, 'i').test(promptText)) {
@@ -1013,7 +1106,7 @@ function main() {
         }
         if (isDirectAgyLaunch && sub) rateActions.push({ kind: 'run', direct: true, name: sub[1].toLowerCase() });
       } else if (!hcRun && /^(claude|codex)$/.test(verb) && !isReadOnlyCliQuery(w)) {
-        const directStem = /(?:handoff[\\/]|AGENTKIT_ROLE\s*=\s*["']?)((?:sub|agy)-[a-z0-9_.-]*-(?:review|research)-\d+)(?:\.md\b|["'\s]|$)/i.exec(seg)?.[1];
+        const directStem = /(?:handoff[\\/]|AGENTKIT_ROLE\s*=\s*["']?)(sub-[a-z0-9_.-]*-(?:review|research)-\d+)(?:\.md\b|["'\s]|$)/i.exec(seg)?.[1];
         if (directStem) rateActions.push({ kind: 'run', direct: true, name: directStem.toLowerCase() });
       }
       if (verb !== 'hc') continue;
@@ -1021,7 +1114,8 @@ function main() {
       const hcSub = norm(w[hcIndex] || '').toLowerCase();
       const hcHelp = w.length === hcIndex + 2 && /^(--help|-h)$/.test(norm(w[hcIndex + 1]));
       if (hcRun && !hcHelp) {
-        rateActions.push({ kind: 'run', name: (hcInfo.name || '').toLowerCase() });
+        const runCaller = callerInfo();
+        rateActions.push({ kind: 'run', caller: (runCaller.id || runCaller.name || 'default').toLowerCase(), name: (hcInfo.name || '').toLowerCase() });
       }
       if (/^(send|keys|interrupt)$/.test(hcSub) && !hcHelp) {
         const targetIndex = hcArgumentIndex(w, hcIndex + 1, /^--(if|timeout)$/i);

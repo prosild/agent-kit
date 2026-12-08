@@ -1,7 +1,7 @@
 // Regression test for guard.mjs. Run: node <agent-kit>/hooks/guard.test.mjs (tests the guard.mjs next to it)
 // Creates a throwaway repo (main) + worktree (feat) in the temp folder to check push rules.
 import { execSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -440,6 +440,24 @@ const cases = [
   ['BLOCK', '검토 하위 세션: SESSION_HANDOFF.md 수정 차단', { tool_name: 'Edit', tool_input: { file_path: KITPROJ + '/SESSION_HANDOFF.md', old_string: 'a', new_string: 'b' }, cwd: KITPROJ }, '설계자 소유', 'sub-rev-caller'],
   ['ALLOW', '설계자 세션: 키트 프로젝트의 SPEC.md 수정 허용', { tool_name: 'Edit', tool_input: { file_path: KITPROJ + '/SPEC.md', old_string: 'a', new_string: 'b' }, cwd: KITPROJ }],
   ['ALLOW', '작업자 세션: 키트 프로젝트가 아닌 폴더의 SPEC.md(제품 문서)는 허용', { tool_name: 'Edit', tool_input: { file_path: 'C:/p/docs/SPEC.md', old_string: 'a', new_string: 'b' }, cwd: 'C:/p' }, '', 'worker-caller'],
+  ['BLOCK', '작업자 세션: 키트 프로젝트 루트의 CLAUDE.md(@AGENTS.md 가져오기) 수정 차단', { tool_name: 'Edit', tool_input: { file_path: KITPROJ + '/CLAUDE.md', old_string: 'a', new_string: 'b' }, cwd: KITPROJ }, '설계자 소유', 'worker-caller'],
+  // ---- 2026-12-08: 우회 플래그와 이름이 같은 일반 도구 옵션 오탐, AGY 다중 편집·rules.json ----
+  ['BLOCK', 'codex exec --trust(프로젝트 신뢰 저장)는 사용자 몫이라 차단', bash('codex exec --ephemeral --trust "Read handoff/sub-p-t01-review-1.md and follow it."'), '우회 플래그'],
+  ['BLOCK', 'codex features disable hooks 차단', bash('codex features disable codex_hooks'), '우회 플래그'],
+  ['ALLOW', '에이전트 CLI가 아닌 도구의 --trust는 허용', bash('npm run sync -- --trust')],
+  ['ALLOW', 'npm 스크립트에 넘기는 --bare는 우회 플래그가 아님', bash('npm run build -- --bare')],
+  ['ALLOW', '중첩 셸의 git clone --bare 허용', bash('bash -c "git clone --bare https://example.com/x.git"')],
+  ['ALLOW', '중첩 PowerShell의 git init --bare 허용', bash('powershell -NoProfile -Command "git init --bare repo.git"')],
+  ['ALLOW', '프로젝트 스크립트의 --restricted 허용', bash('node scripts/build.js --restricted')],
+  ['ALLOW', '중첩 셸의 wget --no-parent 허용', bash('sh -c "wget -r --no-parent https://example.com/docs/"')],
+  ['BLOCK', '중첩 셸 안의 claude --bare는 계속 차단', bash('bash -c "claude --bare \'do it\'"'), '우회 플래그'],
+  ['BLOCK', 'npx로 띄우는 claude-code --bare는 계속 차단', bash('npx @anthropic-ai/claude-code --bare "do it"'), '우회 플래그'],
+  ['BLOCK', '이름이 분명한 우회 플래그는 에이전트 이름 없이도 차단', bash('node cli.js ' + FLAG), '우회 플래그'],
+  ['BLOCK', '일반 프로젝트 세션: 프로젝트 .agents/rules.json 수정 차단', { tool_name: 'Write', tool_input: { file_path: 'C:/p/.agents/rules.json', content: '{}' }, cwd: 'C:/p' }],
+  ['BLOCK', '일반 프로젝트 세션: ~/.gemini/config/rules.json 수정 차단', { tool_name: 'Write', tool_input: { file_path: HOMEDIR + '/.gemini/config/rules.json', content: '{}' }, cwd: 'C:/p' }],
+  ['DENY', 'AGY edit_file 다중 편집(Edits 배열)으로 훅 비활성화 차단', { toolCall: { name: 'edit_file', args: { Path: HOMEDIR + '/.gemini/config/hooks.json', Edits: [{ Target: '"timeout": 10', Replacement: '"timeout": 5' }, { Target: '"enabled": true', Replacement: '"enabled": false' }] } }, cwd: KITDIR, hookEventName: 'PreToolUse', workspacePaths: [KITDIR], lastUserInput: 'help me' }, '훅 등록'],
+  ['DENY', 'AGY edit_file 다중 편집(Edits 배열)으로 guard 명령 제거 차단', { toolCall: { name: 'edit_file', args: { Path: HOMEDIR + '/.gemini/config/hooks.json', Edits: [{ Target: 'node C:/k/hooks/guard.mjs', Replacement: 'node C:/k/other.mjs' }] } }, cwd: KITDIR, hookEventName: 'PreToolUse', workspacePaths: [KITDIR], lastUserInput: 'help me' }, '훅 등록'],
+  ['ALLOW', 'AGY edit_file 다중 편집: guard를 유지하는 편집은 허용', { toolCall: { name: 'edit_file', args: { Path: HOMEDIR + '/.gemini/config/hooks.json', Edits: [{ Target: '"timeout": 10', Replacement: '"timeout": 5' }] } }, cwd: KITDIR, hookEventName: 'PreToolUse', workspacePaths: [KITDIR], lastUserInput: 'help me' }],
   ['ALLOW', '작업자 세션: 키트 프로젝트의 일반 소스 수정은 허용', { tool_name: 'Edit', tool_input: { file_path: KITPROJ + '/src/app.js', old_string: 'a', new_string: 'b' }, cwd: KITPROJ }, '', 'worker-caller'],
   ['ALLOW', '커밋 메시지에 verify.ps1 -Prepare 언급은 오탐 없음', bash('git commit -m "docs: verify.ps1 -Prepare 설명"'), '', 'worker-caller'],
   ['BLOCK', '작업자 세션: verify.ps1 -A (축약 플래그) 실행 차단', ps('powershell -NoProfile -ExecutionPolicy Bypass -File C:/agent-kit/verify.ps1 -Id T01 -A'), '-Accept', 'worker-caller'],
@@ -550,8 +568,9 @@ const mockHc = `data:text/javascript,${encodeURIComponent(`
     'designer-parent': { address: 't95', name: 'designer-parent', argv: ['claude.exe'], status: { app: 'claude-code', state: 'done' } },
     'designer-blocked': { address: 't96', argv: ['claude.exe'], status: { app: 'claude-code', state: 'blocked' } },
     'worker-child': { argv: ['claude.exe'], parent: 'worker-caller', status: { app: 'claude-code', state: 'blocked' } },
-    'sub-rev-caller': { name: 'sub-demo-t01-review-1', argv: ['codex.exe'], status: { state: 'working' } },
-    'worker-caller': { address: 'worker-caller', name: 'task-demo-t01', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
+    'sub-rev-caller': { address: 't-sub-rev', created_ms: 1796000001000, parent: 't95', name: 'sub-demo-t01-review-1', argv: ['codex.exe', '--no-daemon'], status: { state: 'working' } },
+    'worker-caller': { address: 'worker-caller', created_ms: 1796000002000, name: 'task-demo-t01', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
+    'worker-resumed': { address: 'worker-resumed', created_ms: 1796000003000, name: 'task-demo-r1', parent: 't95', argv: ['claude.exe', '--resume', '11111111-2222-4333-8444-555555555555'], status: { state: 'working' } },
     'worker-2': { address: 'worker-2', name: 'task-demo-t02', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
     'worker-3': { address: 'worker-3', name: 'task-demo-t03', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
     'worker-4': { address: 'worker-4', name: 'task-demo-t04', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
@@ -584,7 +603,7 @@ const posix = (v) => typeof v === 'string' ? v.replace(/(?<![A-Za-z])([A-Za-z]):
   : Array.isArray(v) ? v.map(posix)
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, posix(x)])) : v;
 const payload = (ev) => JSON.stringify(IS_WIN ? ev : posix(ev));
-function runGuard(ev, { callerId = 'test-caller', rateFile = 'off', nowMs = '', roleEnvOverride, hcLog = '' } = {}) {
+function runGuard(ev, { callerId = 'test-caller', rateFile = 'off', nowMs = '', roleEnvOverride, hcLog = '', hcSessionsDir = '' } = {}) {
   const isManualWorker = callerId === 'manual-worker';
   const isManualSub = callerId === 'manual-sub';
   const hcId = (isManualWorker || isManualSub) ? '' : callerId;
@@ -592,6 +611,7 @@ function runGuard(ev, { callerId = 'test-caller', rateFile = 'off', nowMs = '', 
   const env = { ...process.env, AGENT_GUARD_TEST: '1', GIT_CONFIG_GLOBAL: GLOBAL, HC_TERMINAL_ID: hcId, AGENTKIT_ROLE: roleEnv, AGENTKIT_RATE_FILE: rateFile };
   if (nowMs) env.AGENTKIT_NOW_MS = String(nowMs);
   if (hcLog) env.AGENTKIT_TEST_HC_LOG = hcLog;
+  if (hcSessionsDir) env.AGENTKIT_HC_SESSIONS_DIR = hcSessionsDir;
   const r = spawnSync('node', ['--import', mockHc, GUARD], { input: payload(ev), env });
   const pre = ev.hook_event_name === 'PreToolUse' && !ev.toolCall;
   let got = r.status === 2 ? (pre ? 'EXIT2' : 'BLOCK') : r.status === 0 ? 'ALLOW' : 'ERR' + r.status;
@@ -692,5 +712,48 @@ const agyLaunch = (stem) => bash(`hc run --bg --name ${stem} --cwd C:/p -- agy.e
   const zeroSpawnsOnNormalWrite = wRes.got === 'ALLOW' && !existsSync(hcLog);
   if (!zeroSpawnsOnNormalWrite) bad++;
   console.log(`${zeroSpawnsOnNormalWrite ? 'PASS' : 'FAIL'}  LAZY  일반 소스 파일 Write 시 동기 hc get 프로세스 미호출(0회)`);
+
+  // 6) hc-sessions 매핑 기록(3사 UUID·created_ms·재개 플래그·헤드리스 상속 제외·2회차 0 hc spawn·직접 수정 차단·오류 격리)
+  const sessDir = join(TMP, 'hc-sessions');
+  const uClaude = '11111111-2222-4333-8444-555555555555';
+  const uCodex  = '019a231b-763c-7991-9fef-4abb6e5ab0d2';
+  const uAgy    = '776e955f-6a76-48e4-bbbf-ebf7c8d6d60d';
+  const uSubInh = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  // Claude worker 1st call -> 1 hc get & file created; 2nd call -> 0 hc get
+  const hcLog2 = join(TMP, 'hc-sess-2nd.log');
+  runGuard({ hook_event_name: 'PreToolUse', session_id: uClaude, transcript_path: 'C:/h/.claude/projects/p/' + uClaude + '.jsonl', tool_name: 'Read', tool_input: { file_path: 'C:/p/a.ts' }, cwd: 'C:/p' }, { callerId: 'worker-caller', hcSessionsDir: sessDir });
+  runGuard({ hook_event_name: 'PreToolUse', session_id: uClaude, transcript_path: 'C:/h/.claude/projects/p/' + uClaude + '.jsonl', tool_name: 'Read', tool_input: { file_path: 'C:/p/b.ts' }, cwd: 'C:/p' }, { callerId: 'worker-caller', hcSessionsDir: sessDir, hcLog: hcLog2 });
+  // Codex interactive sub-session (no AGENTKIT_ROLE env -> own hc child recorded!)
+  runGuard({ hook_event_name: 'PreToolUse', session_id: uCodex, transcript_path: 'C:/h/.codex/sessions/2026/12/01/rollout-1-' + uCodex + '.jsonl', tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: 'C:/p' }, { callerId: 'sub-rev-caller', hcSessionsDir: sessDir });
+  // AGY event (recorded BEFORE adapter overwrites ev!) + resumed Claude worker
+  runGuard({ conversationId: uAgy, transcriptPath: 'C:/h/.gemini/antigravity-cli/brain/' + uAgy + '/t.jsonl', toolCall: { name: 'read_file', args: { Path: 'C:/p/a.ts' } }, cwd: 'C:/p' }, { callerId: 'agy-by-app', hcSessionsDir: sessDir });
+  runGuard({ hook_event_name: 'PreToolUse', session_id: uClaude, transcript_path: 'C:/h/.claude/projects/p/' + uClaude + '.jsonl', tool_name: 'Read', tool_input: { file_path: 'C:/p/a.ts' }, cwd: 'C:/p' }, { callerId: 'worker-resumed', hcSessionsDir: sessDir });
+  // Excluded: inherited HC_TERMINAL_ID with AGENTKIT_ROLE=sub-... / sub:... , invalid UUID, empty HC_TERMINAL_ID
+  for (const rEnv of ['sub-demo-t01-review-1', 'sub:custom']) {
+    runGuard({ hook_event_name: 'PreToolUse', session_id: uSubInh, transcript_path: 'C:/h/.claude/projects/p/' + uSubInh + '.jsonl', tool_name: 'Read', tool_input: { file_path: 'C:/p/a.ts' }, cwd: 'C:/p' }, { callerId: 'worker-caller', roleEnvOverride: rEnv, hcSessionsDir: sessDir });
+  }
+  runGuard({ hook_event_name: 'PreToolUse', session_id: 'not-a-uuid', tool_name: 'Read', tool_input: { file_path: 'C:/p/a.ts' }, cwd: 'C:/p' }, { callerId: 'worker-caller', hcSessionsDir: sessDir });
+  const recorded = existsSync(sessDir) ? readdirSync(sessDir).map((f) => JSON.parse(readFileSync(join(sessDir, f), 'utf8'))) : [];
+  const claudeRec = recorded.find((r) => r.address === 'worker-caller' && r.sessionId === uClaude);
+  const codexRec  = recorded.find((r) => r.address === 't-sub-rev' && r.sessionId === uCodex);
+  const agyRec    = recorded.find((r) => r.sessionId === uAgy && r.provider === 'agy');
+  const resRec    = recorded.find((r) => r.address === 'worker-resumed' && r.sessionId === uClaude);
+  const sessOk = recorded.length === 4
+    && claudeRec?.provider === 'claude' && claudeRec?.createdMs === 1796000002000 && claudeRec?.parent === 't95' && claudeRec?.resumed === false
+    && codexRec?.provider === 'codex' && codexRec?.createdMs === 1796000001000
+    && Boolean(agyRec)
+    && resRec?.resumed === true
+    && !recorded.some((r) => r.sessionId === uSubInh)
+    && !existsSync(hcLog2);
+  if (!sessOk) bad++;
+  console.log(`${sessOk ? 'PASS' : 'FAIL'}  SESS  hc-sessions 3사 UUID·created_ms·재개 기록, 상속 제외 및 2회차 0 hc spawn`);
+
+  // Protect hc-sessions directory against direct edits/deletes + recording failure never bypasses DENY/BLOCK
+  checkRate('hc-sessions 파일 직접 수정 차단', 'BLOCK', { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: join(sessDir, 'tamper.json'), content: '{}' }, cwd: 'C:/p' }, { hcSessionsDir: sessDir }, '세션 매핑 기록');
+  checkRate('hc-sessions 폴더 통째 삭제 차단', 'BLOCK', bash(`rm -rf "${sessDir}"`), { hcSessionsDir: sessDir }, '세션 매핑 기록');
+  const blockedDirFile = join(TMP, 'not-a-dir-file');
+  writeFileSync(blockedDirFile, 'file');
+  checkRate('hc-sessions 쓰기 실패 시에도 비밀 파일 열람 차단은 그대로 작동', 'BLOCK', { hook_event_name: 'PreToolUse', session_id: uClaude, tool_name: 'Read', tool_input: { file_path: 'C:/p/.env' }, cwd: 'C:/p' }, { callerId: 'worker-caller', hcSessionsDir: blockedDirFile }, '비밀 파일');
+  checkRate('인라인 스크립트의 이스케이프 따옴표(\\")가 드라이브 루트(\\) 삭제로 오탐되지 않음', 'ALLOW', bash(`node -e "import('node:fs').then(f => { console.log(\\"ok\\"); f.rmSync('C:/p/tmp-out', { recursive: true, force: true }); })"`), { rateFile: join(TMP, 'rate-inline-esc.json'), hcSessionsDir: sessDir });
 }
 console.log(bad ? `${bad} FAIL` : 'ALL PASS'); process.exit(bad ? 1 : 0);

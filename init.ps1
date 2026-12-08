@@ -1,6 +1,6 @@
 ﻿# Copies agent instruction templates into a project folder and resolves <agent-kit>, <hc-prefix>, and <default-*>
-# placeholders (using local-defaults.json when present; existing instruction files with unresolved tokens, moved kit paths,
-# or legacy skills/antigravity-delegate paths are refreshed in place).
+# placeholders (using local-defaults.json when present; existing instruction files with unresolved tokens or moved kit
+# paths are refreshed in place).
 # Never overwrites user content: existing files are skipped and listed.
 # Full init first gives a plain folder (git init -b main) or a commitless repository root an empty baseline commit;
 # if that fails, it stops with exit 1 before copying anything (see Initialize-Repo).
@@ -21,7 +21,7 @@
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File <agent-kit>/init.ps1 [-Target <folder>] [-NoGit] [-TrackSpec]
 #        ... init.ps1 -GitSetup -Target <repo root> [-Submission pr|direct|local] [-ProtectedBranches a,b] [-Base <ref>]
 #            [-CrossAgentMode auto|manual] [-MaxVerifyFailures 5] [-ProjectRoot <folder>] [-TrackSpec]
-param([string]$Target = (Get-Location).Path, [Alias('ExcludeOnly')][switch]$GitSetup, [switch]$NoGit, [switch]$TrackSpec,
+param([string]$Target = (Get-Location).Path, [switch]$GitSetup, [switch]$NoGit, [switch]$TrackSpec,
       [ValidateSet('pr', 'direct', 'local')][string]$Submission, [string]$ProtectedBranches, [string]$Base,
       [ValidateSet('auto', 'manual', '')][string]$CrossAgentMode, [int]$MaxVerifyFailures, [string]$ProjectRoot = '')
 
@@ -181,11 +181,10 @@ function Set-Policy($repo) {
             $failed += $keys[$k]; $parts += "$k=$(& $show $new[$k]) (NOT changed to $(& $show $want))"
         } else { $parts += "$k=$(& $show $new[$k])" }
     }
-    if ((Get-Cfg $repo 'agentkit.denyHcProviders') -and (Set-Cfg $repo 'agentkit.denyHcProviders' '')) { $parts += 'denyHcProviders removed (no longer supported)' }
     $text = $parts -join ', '
     $isTracked = ($new.trackSpec -eq 'true')
     if ($failed) { return @{ text = "FAILED to write local Git config ($($failed -join ', ')); the policy was not applied as asked. Now: $text. Fix the cause (e.g. a leftover .git/config.lock) and run init again"; submission = $new.submission; failed = $true; trackSpec = $isTracked } }
-    if (-not $new.submission) { $text = "none ($text). Designer: agree a submission mode with the user, then run init.ps1 -GitSetup -Submission pr|direct|local -Target $($repo.top). Until then older agent-kit hooks and the guard block main/master" }
+    if (-not $new.submission) { $text = "none ($text). Designer: agree a submission mode with the user, then run init.ps1 -GitSetup -Submission pr|direct|local -Target $($repo.top). Until then the guard blocks main/master" }
     return @{ text = $text + $note; submission = $new.submission; trackSpec = $isTracked }
 }
 
@@ -305,7 +304,6 @@ function Resolve-TemplateText([string]$txt, [bool]$isAgents, [bool]$isExisting) 
     }
     $pat = if ($isAgents) { '<(agent-kit|hc-prefix|default-designer|default-designer-launch|default-worker|default-reviewer)>' } else { '<(agent-kit)>' }
     $res = [regex]::Replace($txt, $pat, { param($m) $map[$m.Groups[1].Value] })
-    $res = $res.Replace('/skills/antigravity-delegate/', '/skills/agent-delegate/')
     # Refresh moved agent-kit absolute paths inside existing project instruction files (README.md section "재개")
     if ($isExisting) {
         $res = [regex]::Replace($res, '(?:[A-Za-z]:/|/|~/)[^\s`"''<>()|]+?/agent-kit(?=/(?:init\.ps1|verify\.ps1|check-tools\.ps1|cleanup\.ps1|update-tools\.ps1|RUNBOOK\.md|EXPERIENCE\.md|PRINCIPLES\.md|skills/|hooks/|templates/|tools/))', $kitPosix)
@@ -321,7 +319,6 @@ function Resolve-TemplateText([string]$txt, [bool]$isAgents, [bool]$isExisting) 
 
 $created = @(); $skipped = @(); $updated = @()
 foreach ($f in Get-ChildItem -LiteralPath $src -File) {
-    if ($f.Name -in @('CLAUDE.md', 'GEMINI.md')) { continue }
     $dest = Join-Path $full $f.Name
     $isAg = ($f.Name -ieq 'AGENTS.md')
     if (Test-Path -LiteralPath $dest) {

@@ -89,6 +89,7 @@
   <line x1="722" y1="195" x2="828" y2="195" stroke="#7e22ce" stroke-width="2.5" marker-start="url(#arrPurple)" marker-end="url(#arrPurple)"/>
   <text x="775" y="177" fill="#6b21a8" font-size="13" font-weight="700" text-anchor="middle">2. 빈틈 검토</text>
   <text x="775" y="217" fill="#6b21a8" font-size="12" font-weight="600" text-anchor="middle">스펙 · critical</text>
+  <text x="775" y="234" fill="#6b21a8" font-size="12" font-weight="600" text-anchor="middle">직접 구현 결과</text>
 
   <!-- Arrows Designer <-> Worker (x=714..836) -->
   <line x1="714" y1="362" x2="828" y2="362" stroke="#d97706" stroke-width="2.5" marker-end="url(#arrAmber)"/>

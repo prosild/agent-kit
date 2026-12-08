@@ -8,14 +8,14 @@ description: "사용자가 세션·대화 기록·캐시·디스크 용량·끝�
 스크립트: `<agent-kit>/cleanup.ps1` (Windows는 `powershell -NoProfile -ExecutionPolicy Bypass -File`, Linux는 `pwsh -NoProfile -File`; 출력은 영어, 보고는 한국어)
 
 ## 0. 이 세션의 하위 세션만 지우기 ("하위 세션 정리해", "네가 띄운 세션 지워")
-이 세션이 `hc`로 띄운 자식(작업자·대화형 조사 등)의 끝난 터미널·대화 기록(Claude·Antigravity; Codex 대화 파일은 세션 ID 자동 대응 근거가 없어 보존됨)·임시/로그 파일을 정리한다. 단발성 `agy -p` 검토 로그(`handoff/sub-*.log`)가 있으면 `-Logs "<쉼표로 이은 로그 경로>"`를 함께 넘긴다. 요청 자체가 승인이다.
+이 세션이 `hc`로 띄운 자식(작업자·대화형 조사 등)의 끝난 터미널·대화 기록(Claude·Codex·Antigravity — `guard.mjs`가 첫 도구 호출 시 `hc-sessions/`에 기록한 터미널 `created_ms`·세션 UUID로 귀속 확인하며 재개·공유된 대화는 자동 보존)·임시/로그 파일을 정리한다. 단발성 `agy -p` 검토 로그(`handoff/sub-*.log`)가 있으면 `-Logs "<쉼표로 이은 로그 경로>"`를 함께 넘긴다. 요청 자체가 승인이다.
 1. 목록 확인:
    - PowerShell: `powershell -NoProfile -ExecutionPolicy Bypass -File <agent-kit>/cleanup.ps1 -Parent $env:HC_TERMINAL_ID`
    - POSIX/pwsh: `pwsh -NoProfile -File <agent-kit>/cleanup.ps1 -Parent "$HC_TERMINAL_ID"`
    - 출력에 `Scanned ... from hc children of <ID>` 줄이 있는지 확인한다. 작업 중(`working`)이거나 승인 대기(`blocked`)인 자식은 자동으로 `KEEP` 제외된다.
    - 확인이 필요한 예외(이때만 사용자에게 묻는다): 담당 작업이 `SESSION_HANDOFF.md`에서 아직 `done`(수락·제출 완료)이 아닌 작업자 세션이 포함된 경우, 남길지 여부를 묻는다.
 2. 삭제 적용:
-   - 전체 적용: 같은 명령에 `-Apply -Groups "agy,claude,files,hc"` 추가(`accepted.json`이 참조하는 최종 검토 보고서와 Git 추적 파일은 자동 보존됨).
+   - 전체 적용: 같은 명령에 `-Apply -Groups "agy,claude,codex,files,hc"` 추가(`accepted.json`이 참조하는 최종 검토 보고서와 Git 추적 파일은 자동 보존됨).
    - 일부 제외 시: `-Groups` 없이 `-Apply -Ids "<지울 번호들>"`만 지정.
 3. 보고: 지운 터미널, 대화 수·크기, 임시/로그 파일(`sub-*`, `task-*.log`), `KEEP`·`NOTE`·`FAIL` 사유를 요약 보고한다.
 

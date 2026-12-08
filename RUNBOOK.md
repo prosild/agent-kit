@@ -30,7 +30,7 @@
 - `hc run --name`은 소문자 영문·숫자·`-`·`_` 1~32자만 받는다(점 `.`과 대문자는 거부된다). 이름은 PC 전체에서 유일해야 하므로 프로젝트 약칭 `<p>`와 소문자 작업 ID를 넣는다: 작업자 `task-<p>-<id>`, 대화형 조사 `sub-<p>-<id>-research-<n>`. `<p>`는 `AGENTS.md`의 `hc 이름 약칭`이다(`init.ps1`이 자동 생성). `hc run`에는 `--env` 옵션이 없고(`hc exec` 전용) `--name`으로 역할이 자동 식별되므로 `--env`나 `env` 래퍼를 붙이지 않는다(`AGENTKIT_ROLE`은 헤드리스 실행과 `manual` 수동 터미널 전용).
 - 대화형 작업자에 후속 지시를 보낼 때는 `hc send --wait <대상> "<내용>"`을 써서 전송과 해당 턴 종료 대기를 한 번에 처리한다(`hc send`는 자동으로 Enter를 입력하므로 확인 없이 `hc keys enter`를 추가로 누르지 않는다). 반대로 작업자가 자기를 띄운 부모(설계자) 터미널에 완료·막힘을 알릴 때는 상세 내용을 `handoff/<ID>-report.md`에 먼저 쓴 뒤 `--wait` 없이 `hc send <부모 주소> "<한 줄 요약과 보고 파일 경로>"`만 보내고 턴을 끝낸다(부모 터미널에서 상위 에이전트가 종료되어 일반 셸만 남았으면 가드가 차단하므로 보고 파일에만 남긴다).
 - 프롬프트·작업 인계·자료 발췌에서 요청·배정·실행한 사람, 모델, 세션 ID, 별칭을 생략한다. 실행 인자·이름은 ASCII로 쓰고 한글 지시는 파일에 적어 경로를 넘긴다. 실행 명령의 `--`는 작은따옴표 `'--'`로 감싼다(Claude 가변 인자 분리 및 Codex PowerShell 파서 호환).
-- 무한 루프·폭주 방지(`guard.mjs` 기록 파일: Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`, 최근 60분 보관): 같은 이름 하위 세션 실행 10분 3회 초과·전체 `hc run` 10분 12회 초과, 발신자-대상 쌍 기준 동일 `hc send` 10분 3회째·단기 `hc send` 1분 3회/10분 8회 초과, 같은 대상 `hc keys` 2분 10회 초과 차단.
+- 무한 루프·폭주 방지(`guard.mjs` 기록 파일: Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`, 최근 60분 보관): 같은 이름 하위 세션 실행 10분 3회 초과·발신 세션별 `hc run` 10분 12회 초과, 발신자-대상 쌍 기준 동일 `hc send` 10분 3회째·단기 `hc send` 1분 3회/10분 8회 초과, 같은 대상 `hc keys` 2분 10회 초과 차단.
 
 ## 4. Antigravity 실행 (상세·모델·쿼터 전략은 `tools/antigravity.md`)
 - 단발성 검토·읽기 조사는 `$null | agy --model <모델> --mode accept-edits --sandbox --disable-slash-commands --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" --log-file "<프로젝트 폴더>/handoff/<stem>.log" -p "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`(POSIX `< /dev/null`)로 비대화형 실행한다(`-p`는 바로 뒤 인자를 프롬프트로 받는다).
@@ -58,10 +58,10 @@
   - 비밀 파일 열람·편집(`.env` 계열[`.env.example`·`.env.test`·`.env.ci` 제외], 개인키·인증서·키스토어, SSH 키, 클라우드 ADC, 셸 히스토리, `.pypirc`, `.tfstate`, 인라인 Node/Python/PowerShell/`.NET` 스크립트 및 브라우저·Lazy MCP `call_mcp_tool`·`read_resource`의 `file://`/파일 업로드 포함)
   - 테스트 계정·쿠키(`*test-accounts*.json`·`*cookies.txt`·`*.cookies`·`*storage-state*.json`) 열람·복사·기존 파일 덮어쓰기 및 `curl -v`/`-i`/`--trace` 헤더 평문 덤프
   - 저장소 정책이 막는 `git push`(`agentkit.*` 설정이 하나도 없는, 키트로 설정한 적 없는 저장소에는 push 규칙을 적용하지 않는다)와 `pre-push` 우회(`--no-verify`, `core.hooksPath`, `GIT_CONFIG_*`, `send-pack`), `git config agentkit.*` 직접 변조, 작업자의 `--match-head-commit` 없는 `gh pr merge`
-  - 권한·훅 우회 플래그·환경변수(`--dangerously-*`, `bypassPermissions`, `--bare`[`CLAUDE_CODE_SIMPLE=1`], `--safe-mode`[`CLAUDE_CODE_SAFE_MODE=1`], `--restricted`, user 없거나 빈 `--setting-sources`, `-a never`, `danger-full-access`, Codex `features.[codex_]hooks=false`·`--disable [codex_]hooks`·`--ignore-user-config`·`--ignore-rules`, `--settings`의 `disableAllHooks`, `env -i/-u/-S`·`sudo` 래퍼 포함)
-  - `.git/hooks`·`.git/config`·`.git` 삭제, `handoff/<ID>/`의 승인·수락·검증 증거(상위 폴더 삭제 포함) 직접 변경, 일반 세션의 `agent-kit/**` 및 전역·로컬 에이전트 설정(`.claude/`·`.mcp.json`·`.codex/`·`.gemini/`·`.agents/`·`.agent/`·`_agents/`·`hc-rate.json`) 변경, 훅 비활성화(`"enabled": false`, `"disableAllHooks": true`)
-  - 하위 세션(`sub-*` 및 AGY `conversationId` 유지 스코프)의 `hc` 제어(`hc exec` 포함)·서브에이전트/워크플로 증식·`BypassSandbox`·`verify.ps1`·`init.ps1` 실행(자신 CLI의 `--help`·`models`·`changelog` 읽기 조회만 허용), 작업자 세션의 타 작업자 실행·`-Prepare`/`-Accept`/`-Cancel`(중첩 `powershell -Command` 포함)·정책 변경·타 터미널 제어(상위 에이전트가 살아 있는 직계 부모 터미널로 보내는 `--wait` 없는 `hc send`와 직계 자식 제어만 허용).
-  - 작업자·하위 세션의 설계자 소유 지침 파일(키트 프로젝트 루트의 `AGENTS.md`·`SPEC.md`·`SESSION_HANDOFF.md`·`agent-roles/`) 변경, 작업자의 검토 보고서(`handoff/sub-…-review-<n>-report.md`) 작성, 다른 검토의 보고서 작성.
+  - 권한·훅 우회 플래그·환경변수(`--dangerously-*`, `bypassPermissions`, `--bare`[`CLAUDE_CODE_SIMPLE=1`], `--safe-mode`[`CLAUDE_CODE_SAFE_MODE=1`], `--restricted`, user 없거나 빈 `--setting-sources`, `-a never`, `danger-full-access`, Codex `features.[codex_]hooks=false`·`--disable [codex_]hooks`·`features disable [codex_]hooks`·`--ignore-user-config`·`--ignore-rules`·`--trust`, `--settings`의 `disableAllHooks`, `env -i/-u/-S`·`sudo` 래퍼 포함. 일반 도구도 쓰는 이름인 `--bare`·`--safe-mode`·`--restricted`·`--no-parent`·`--trust`는 명령에 에이전트 CLI 이름이 있거나 `hc run`일 때만 막는다)
+  - `.git/hooks`·`.git/config`·`.git` 삭제, `handoff/<ID>/`의 승인·수락·검증 증거(상위 폴더 삭제 포함) 직접 변경, 일반 세션의 `agent-kit/**` 및 전역·로컬 에이전트 설정(`.claude/`·`.mcp.json`·`.codex/`·`.gemini/`·`.agents/`·`.agent/`·`_agents/`·`_agent/`·`hc-rate.json`) 변경, 훅 비활성화(`"enabled": false`, `"disableAllHooks": true`)
+  - 하위 세션(`sub-*` 및 AGY `conversationId` 유지 스코프)의 `hc` 제어(`hc exec` 포함)·서브에이전트/워크플로 증식·`BypassSandbox`·`verify.ps1`·`init.ps1` 실행(자신 CLI의 `--help`·`models`·`changelog`·`usage` 읽기 조회만 허용), 작업자 세션의 타 작업자 실행·`-Prepare`/`-Accept`/`-Cancel`(중첩 `powershell -Command` 포함)·정책 변경·타 터미널 제어(상위 에이전트가 살아 있는 직계 부모 터미널로 보내는 `--wait` 없는 `hc send`와 직계 자식 제어만 허용).
+  - 작업자·하위 세션의 설계자 소유 지침 파일(키트 프로젝트 루트의 `AGENTS.md`·`CLAUDE.md`·`SPEC.md`·`SESSION_HANDOFF.md`·`agent-roles/`) 변경, 작업자의 검토 보고서(`handoff/sub-…-review-<n>-report.md`) 작성, 다른 검토의 보고서 작성.
   - 대리 승인: 승인 대기(`blocked`) 중인 터미널에 보내는 `hc keys`·`hc send` 및 `hc send --force`(거부하는 `esc`·`ctrl+c`만 허용).
 - 제출·호출 정책 설정: `init.ps1 -GitSetup -Target <저장소 루트> -Submission <pr|direct|local> [-ProtectedBranches <CSV>] [-Base <ref>] [-CrossAgentMode <auto|manual>] [-MaxVerifyFailures <int>] [-ProjectRoot <상위 폴더>] [-TrackSpec]`.
 
@@ -70,7 +70,7 @@
 - 정리는 사용자가 요청할 때만 `skills/agent-session-cleanup/SKILL.md`와 `cleanup.ps1`로 수행한다(단발성 헤드리스 검토를 쓰면 상주 터미널과 Claude 세션 파일이 처음부터 남지 않는다).
 
 ## 11. 기존 프로젝트에 템플릿 병합
-`init.ps1` 출력에 `SKIPPED`가 있으면 이미 지침 파일이 있는 프로젝트다(`init.ps1 -Target <프로젝트 폴더>`만 실행해도 미치환 토큰과 옮겨진 `agent-kit` 경로·옛 스킬 경로는 자동 갱신된다). 템플릿 본문까지 병합할 때는 `handoff/T00.md`(`review: normal`, `verify: -`)로 작업자에게 맡긴다. 기존 저장소에 프로젝트 고유 `CLAUDE.md`가 이미 있으면 상단에 `@AGENTS.md` 한 줄을 넣어 `AGENTS.md`가 함께 읽히게 하고, 과거에 복사된 래퍼 전용 `GEMINI.md`·`CLAUDE.md`는 제거해 이중 읽기를 없앤다.
+`init.ps1` 출력에 `SKIPPED`가 있으면 이미 지침 파일이 있는 프로젝트다(`init.ps1 -Target <프로젝트 폴더>`만 실행해도 미치환 토큰과 옮겨진 `agent-kit` 경로는 자동 갱신된다). 템플릿 본문까지 병합할 때는 `handoff/T00.md`(`review: normal`, `verify: -`)로 작업자에게 맡긴다. 기존 저장소에 프로젝트 고유 `CLAUDE.md`가 이미 있으면 상단에 `@AGENTS.md` 한 줄을 넣어 `AGENTS.md`가 함께 읽히게 하고, 과거에 복사된 래퍼 전용 `GEMINI.md`·`CLAUDE.md`는 제거해 이중 읽기를 없앤다.
 
 ## 12. 에이전트 카탈로그·역할 교체
 세 도구는 세션을 시작한 프로젝트 폴더의 `AGENTS.md`를 자동으로 읽는다. 프로젝트 루트 `AGENTS.md` 역할 배정 표만 고치면 역할을 바꿀 수 있다.

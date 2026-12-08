@@ -44,12 +44,6 @@ function Get-PathItem([string]$Path) {
     try { return Get-Item -LiteralPath $Path -Force -ErrorAction Stop } catch { return $null }
 }
 
-function Test-IsReparsePoint([string]$Path) {
-    $item = Get-PathItem $Path
-    if (-not $item) { return $false }
-    return [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
-}
-
 function Remove-ReparseLink([string]$Path) {
     $item = Get-PathItem $Path
     if (-not $item) { return $false }
@@ -111,14 +105,9 @@ $skillNames = @('agent-kit-start', 'agent-delegate', 'agent-session-cleanup')
 $linkDirs = @()
 if ('claude' -in $toolSet) { $linkDirs += (Join-Path (Join-Path $HomeDir '.claude') 'skills') }
 if ('codex' -in $toolSet) { $linkDirs += (Join-Path (Join-Path $HomeDir '.agents') 'skills') }
-$agySkillsRoot = Join-Path (Join-Path (Join-Path $HomeDir '.gemini') 'config') 'skills'
 
 $skillCount = 0
 foreach ($root in $linkDirs) {
-    $legacyLink = Join-Path $root 'antigravity-delegate'
-    if (Test-IsReparsePoint $legacyLink) {
-        Remove-ReparseLink $legacyLink | Out-Null
-    }
     foreach ($s in $skillNames) {
         $target = Join-Path $root $s
         $source = Join-Path (Join-Path $kitRoot 'skills') $s
@@ -127,21 +116,6 @@ foreach ($root in $linkDirs) {
         } else {
             $res = Set-SkillLink -TargetDir $target -SourceDir $source
             if ($res -eq 'ok' -or $res -eq 'linked') { $skillCount++ }
-        }
-    }
-}
-
-# Remove legacy Antigravity connector stub files (replaced by native ~/.gemini/config/skills.json)
-foreach ($legacyName in $(if ('agy' -in $toolSet) { $skillNames + @('antigravity-delegate') } else { @() })) {
-    $legacyAgyDir = Join-Path $agySkillsRoot $legacyName
-    $legacyAgyFile = Join-Path $legacyAgyDir 'SKILL.md'
-    if (Test-Path -LiteralPath $legacyAgyFile) {
-        $rawLegacy = [IO.File]::ReadAllText($legacyAgyFile, [Text.Encoding]::UTF8)
-        if ($rawLegacy -match 'agent-kit') {
-            Remove-Item -LiteralPath $legacyAgyFile -Force
-            if ((Get-ChildItem -LiteralPath $legacyAgyDir -Force | Measure-Object).Count -eq 0) {
-                Remove-Item -LiteralPath $legacyAgyDir -Force
-            }
         }
     }
 }
@@ -162,7 +136,6 @@ const isKitSkillsPath = (p) => typeof p === 'string' && (
   p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === agySkillsEntry.toLowerCase() ||
   /\/agent-kit\/skills\/?$/i.test(p.replace(/\\/g, '/'))
 );
-const LEGACY_CLAUDE_MATCHER = 'Read|Edit|Write|NotebookEdit|Grep|Glob|Bash|PowerShell';
 
 function readJson(filePath) {
   if (!fs.existsSync(filePath)) return null;
@@ -183,7 +156,7 @@ function writeJsonIfChanged(filePath, obj) {
   return true;
 }
 
-function updatePreToolUseList(list, defaultGroup, upgradeClaudeMatcher = false) {
+function updatePreToolUseList(list, defaultGroup) {
   if (!Array.isArray(list)) list = [];
   if (uninstall) {
     const filtered = [];
@@ -207,9 +180,6 @@ function updatePreToolUseList(list, defaultGroup, upgradeClaudeMatcher = false) 
         h.command = guardCmd;
         if (!h.type) h.type = 'command';
         if (!h.timeout) h.timeout = 10;
-        if (upgradeClaudeMatcher && grp.matcher === LEGACY_CLAUDE_MATCHER) {
-          grp.matcher = '.*';
-        }
         found = true;
       }
     }
@@ -237,7 +207,7 @@ if (tools.has('claude') && (!uninstall || fs.existsSync(claudePath))) {
     matcher: '.*',
     hooks: [{ type: 'command', command: guardCmd, timeout: 10, statusMessage: 'guard 검사' }]
   };
-  claudeObj.hooks.PreToolUse = updatePreToolUseList(claudeObj.hooks.PreToolUse, claudeDefault, true);
+  claudeObj.hooks.PreToolUse = updatePreToolUseList(claudeObj.hooks.PreToolUse, claudeDefault);
   if (uninstall && claudeObj.hooks.PreToolUse.length === 0) {
     delete claudeObj.hooks.PreToolUse;
     if (Object.keys(claudeObj.hooks).length === 0) delete claudeObj.hooks;
@@ -256,7 +226,7 @@ if (tools.has('codex') && (!uninstall || fs.existsSync(codexPath))) {
   const codexDefault = {
     hooks: [{ type: 'command', command: guardCmd, timeout: 10 }]
   };
-  codexObj.hooks.PreToolUse = updatePreToolUseList(codexObj.hooks.PreToolUse, codexDefault, false);
+  codexObj.hooks.PreToolUse = updatePreToolUseList(codexObj.hooks.PreToolUse, codexDefault);
   if (uninstall && codexObj.hooks.PreToolUse.length === 0) {
     delete codexObj.hooks.PreToolUse;
     if (Object.keys(codexObj.hooks).length === 0) delete codexObj.hooks;

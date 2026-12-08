@@ -22,16 +22,14 @@ function runPs1(script, args = [], env = {}) {
 
 const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentkit-install-test-'));
 try {
-  // 1. Pre-populate existing user settings, legacy narrow Claude matcher, unresolved <agent-kit> hook, and legacy AGY stub skill
+  // 1. Pre-populate existing user settings and an unresolved <agent-kit> hook
   const claudeDir = path.join(tmpHome, '.claude');
   const codexDir = path.join(tmpHome, '.codex');
   const agyConfigDir = path.join(tmpHome, '.gemini', 'config');
-  const legacyAgyStubDir = path.join(agyConfigDir, 'skills', 'agent-delegate');
   fs.mkdirSync(claudeDir, { recursive: true });
   fs.mkdirSync(codexDir, { recursive: true });
-  fs.mkdirSync(legacyAgyStubDir, { recursive: true });
+  fs.mkdirSync(agyConfigDir, { recursive: true });
 
-  fs.writeFileSync(path.join(legacyAgyStubDir, 'SKILL.md'), '---\nname: agent-delegate\n---\n원본은 agent-kit에 있다.\n', 'utf8');
 
   fs.writeFileSync(path.join(claudeDir, 'settings.json'), JSON.stringify({
     model: 'opus',
@@ -43,7 +41,7 @@ try {
           hooks: [{ type: 'command', command: 'echo custom-hook', timeout: 5 }]
         },
         {
-          matcher: 'Read|Edit|Write|NotebookEdit|Grep|Glob|Bash|PowerShell',
+          matcher: '.*',
           hooks: [{ type: 'command', command: 'node <agent-kit>/hooks/guard.mjs', timeout: 10 }]
         }
       ]
@@ -63,14 +61,13 @@ try {
   assert.equal(res1.status, 0, `install.ps1 failed: ${res1.stderr}\n${res1.stdout}`);
   assert.match(res1.stdout, /INSTALL: OK \(path=.*, skills=9, hooks=3, guard=PASS\)/);
 
-  // 3. Verify skills linked in ~/.claude/skills & ~/.agents/skills, legacy AGY stub removed, and native skills.json registered
+  // 3. Verify skills linked in ~/.claude/skills & ~/.agents/skills, and native skills.json registered
   const skills = ['agent-kit-start', 'agent-delegate', 'agent-session-cleanup'];
   for (const s of skills) {
     const claudeSkill = path.join(tmpHome, '.claude', 'skills', s, 'SKILL.md');
     const codexSkill = path.join(tmpHome, '.agents', 'skills', s, 'SKILL.md');
     assert.ok(fs.existsSync(claudeSkill), `missing claude skill: ${claudeSkill}`);
     assert.ok(fs.existsSync(codexSkill), `missing codex skill: ${codexSkill}`);
-    assert.ok(!fs.existsSync(path.join(agyConfigDir, 'skills', s, 'SKILL.md')), `legacy AGY stub should be removed: ${s}`);
   }
 
   const agySkillsManifest = JSON.parse(fs.readFileSync(path.join(agyConfigDir, 'skills.json'), 'utf8'));
@@ -78,14 +75,14 @@ try {
   assert.equal(agySkillsManifest.entries[0].path, '~/my-other-skills');
   assert.ok(agySkillsManifest.entries[1].path.endsWith('/skills') && !agySkillsManifest.entries[1].path.includes('<agent-kit>'));
 
-  // 4. Verify hooks JSON files merged cleanly, upgraded Claude matcher to '.*', and preserved user settings
+  // 4. Verify hooks JSON files merged cleanly, and preserved user settings
   const claudeSettings = JSON.parse(fs.readFileSync(path.join(claudeDir, 'settings.json'), 'utf8'));
   assert.equal(claudeSettings.model, 'opus');
   assert.equal(claudeSettings.language, 'korean');
   assert.equal(claudeSettings.cleanupPeriodDays, 36500);
   assert.equal(claudeSettings.hooks.PreToolUse.length, 2);
   assert.equal(claudeSettings.hooks.PreToolUse[0].hooks[0].command, 'echo custom-hook');
-  assert.equal(claudeSettings.hooks.PreToolUse[1].matcher, '.*', 'Legacy narrow Claude matcher should be upgraded to .*');
+  assert.equal(claudeSettings.hooks.PreToolUse[1].matcher, '.*', 'guard hook group keeps its matcher');
   assert.ok(!claudeSettings.hooks.PreToolUse[1].hooks[0].command.includes('<agent-kit>'));
   assert.ok(claudeSettings.hooks.PreToolUse[1].hooks[0].command.endsWith('/hooks/guard.mjs'));
 
