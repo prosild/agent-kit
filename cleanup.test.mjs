@@ -256,7 +256,8 @@ const cases = [
     ] }));
     const getMap = {
       t1: { state: 'finished', created_ms: 1001, turn: 3, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', '--', prompt] },
-      t2: { state: 'finished', created_ms: 1002, turn: 2, status: { state: 'done' }, cwd: proj, argv: ['codex.exe', '--no-daemon', prompt] },
+      // Codex `-c` is a config override and `-C` a working root: neither is a resume.
+      t2: { state: 'finished', created_ms: 1002, turn: 2, status: { state: 'done' }, cwd: proj, argv: ['codex.exe', '--no-daemon', '-c', 'model_reasoning_effort=high', '-C', proj, prompt] },
       t3: { state: 'finished', created_ms: 1003, turn: 4, status: { state: 'done' }, cwd: proj, argv: ['agy.exe', '--mode', 'auto', '-i', prompt] },
     };
     const customBin = join(dir, 'bin'); mkdirSync(customBin);
@@ -337,7 +338,13 @@ const cases = [
     writeObs(`c11__${uResumedChild}`, { address: 't11', createdMs: 3000, parent: 't0', provider: 'claude', sessionId: uResumedChild, transcriptPath: '', cwd: proj, resumed: true });
     // 4) Child t12 is claude, but record says provider='codex' -> mismatch must NOT resurrect via prompt fallback!
     writeObs(`c12__${uMismatchProv}`, { address: 't12', createdMs: 4000, parent: 't0', provider: 'codex',  sessionId: uMismatchProv, transcriptPath: '', cwd: proj, resumed: false });
+    // 5) Child t13 is codex started as `codex --no-daemon resume --last` (the subcommand follows an option)
+    const uCodexResumed = '019a0000-0000-7000-8000-555555555555';
+    const codexResumedFile = join(codexSess, `rollout-2026-12-01T10-00-00-${uCodexResumed}.jsonl`);
+    writeFileSync(codexResumedFile, '{}');
+    writeObs(`c13__${uCodexResumed}`, { address: 't13', createdMs: 5000, parent: 't0', provider: 'codex', sessionId: uCodexResumed, transcriptPath: codexResumedFile, cwd: proj, resumed: false });
     const terminals = [
+      { address: 't13', parent: 't0', state: 'finished', agent: 'codex', name: 'task-p-t13' },
       { address: 't9',  parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t09' },
       { address: 't10', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t10' },
       { address: 't11', parent: 't0', state: 'finished', agent: 'claude', name: 'task-p-t11' },
@@ -348,6 +355,7 @@ const cases = [
       t10: { state: 'finished', created_ms: 2000, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', pShared] },
       t11: { state: 'finished', created_ms: 3000, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', '--resume', uResumedChild] },
       t12: { state: 'finished', created_ms: 4000, status: { state: 'done' }, cwd: proj, argv: ['claude.exe', pMismatch] },
+      t13: { state: 'finished', created_ms: 5000, status: { state: 'done' }, cwd: proj, argv: ['codex.exe', '--no-daemon', 'resume', '--last'] },
     };
     const customBin = join(dir, 'bin'); mkdirSync(customBin);
     writeFileSync(join(customBin, 'hc.cmd'), '@node "%~dp0m.mjs" %*\r\n@exit /b %errorlevel%\r\n');
@@ -365,6 +373,7 @@ const cases = [
     return rList.status === 0 && listedPaths.length === 0
       && /KEEP .*shared or resumed/.test(rList.stdout)
       && /KEEP .*started with resume/.test(rList.stdout)
+      && /KEEP\s+codex conversation of t13 .*started with resume\/fork/.test(rList.stdout)
       && /KEEP .*provider\/record mismatch/.test(rList.stdout);
   }],
   ['hc-sessions 목록-적용 사이 경합 방지(H3): ① 목록 뒤 터미널 주소 교체(created_ms 변경) 시 전체 STOP, ② 목록 뒤 부모가 대화 재개 시 SKIP 보존, ③ 살아있는 터미널 제외(-Ids로 대화만 선택) 시 SKIP 보존', () => {

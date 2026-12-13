@@ -25,7 +25,8 @@
    - `pr`: 원격 PR head가 수락 commit과 일치하는지 확인하고, 병합까지 지시받았으면 반드시 `gh pr merge --match-head-commit <수락 전체 해시>`로 병합한다.
    - `direct`: 대상 브랜치로 `--ff-only` 통합 후 수락 commit 일치 확인 뒤 push한다.
    - `local`: 합의대로 작업 브랜치 인계 또는 `--ff-only` 로컬 통합(push 금지).
-   - worktree는 통합 확인 뒤 메인 저장소에서 `git worktree remove .worktrees/<소문자 id>`로 정리하고, 보고에 `<ID> submitted <commit or artifact>`를 남긴다.
+   - `--ff-only`가 실패하면(다른 작업이 먼저 통합돼 기준이 움직임) `<agent-kit>/RUNBOOK.md` 5절의 순서대로 rebase·재검증하고 설계자 재수락을 받는다.
+   - 보고에 `<ID> submitted <commit or artifact>`를 남긴다(worktree 폴더는 지우지 않는다. 설계자가 하위 세션을 정리할 때 지운다).
 
 ## 보고 (`handoff/<ID>-report.md`, 정상 완료 시 12줄 이내)
 - 상태(`review` / `blocked` / `failed`) · 인수 조건별 PASS/FAIL과 증거 경로(검증 환경: 실제 대상 / 모의 환경)

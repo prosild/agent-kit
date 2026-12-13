@@ -344,6 +344,25 @@ const cases = [
     return r.status === 0 && /UPDATED \(placeholders\/paths refreshed\): agent-roles\/WORKER\.md/.test(r.stdout)
       && updated.includes(`${kitPosix}/verify.ps1`) && !updated.includes('D:/old-location/agent-kit');
   }],
+  ['기존 저장소의 자체 AGENTS.md(키트 파일 아님)는 고치지 않고 약칭을 출력으로 알림(추적 파일이 더티가 되지 않음)', () => {
+    const P = `${TMP}/own-agents`; sh(`git init -q -b main "${P}"`);
+    const own = '# My Project\n\n- team rule: tests first.\n';
+    writeFileSync(`${P}/AGENTS.md`, own); git(['add', 'AGENTS.md'], P); git([...id, 'commit', '-q', '-m', 'own agents'], P);
+    const r = initR('-Target', P);
+    return r.status === 0 && readFileSync(`${P}/AGENTS.md`, 'utf8') === own
+      && /AGENTS: the existing AGENTS\.md is not an agent-kit file and was left as it is \(hc name prefix for this project: ownage\)/.test(r.stdout)
+      && !/UPDATED .*AGENTS\.md/.test(r.stdout) && /NEXT: .*have the designer merge the templates/.test(r.stdout)
+      && git(['status', '--porcelain', '--untracked-files=no'], P).stdout.trim() === '';
+  }],
+  ['키트가 만든 AGENTS.md에 약칭 줄이 없으면 다시 넣음', () => {
+    const P = `${TMP}/kit-agents`; mkdirSync(P);
+    initR('-Target', P, '-NoGit');
+    const af = `${P}/AGENTS.md`;
+    writeFileSync(af, readFileSync(af, 'utf8').split('\n').filter((l) => !l.includes('hc 이름 약칭')).join('\n'));
+    const r = initR('-Target', P, '-NoGit');
+    return r.status === 0 && /UPDATED \(placeholders\/paths refreshed\): AGENTS\.md/.test(r.stdout)
+      && readFileSync(af, 'utf8').includes('hc 이름 약칭 `<p>`: `kitage`') && !/AGENTS: the existing/.test(r.stdout);
+  }],
   ['check-tools 훅 무결성 점검: 미치환 <agent-kit>, guard.mjs 누락, disableAllHooks 비활성화 시 WARN 출력', () => {
     const H1 = `${TMP}/home-placeholder`, H2 = `${TMP}/home-missing`, H3 = `${TMP}/home-ok`, H4 = `${TMP}/home-disabled`;
     mkdirSync(`${H1}/.codex`, { recursive: true });

@@ -202,10 +202,13 @@ function Test-ArgvResumed([object[]]$rawArgv) {
   if ($uw.Count -lt 2) { return $false }
   $exe = ([string]$uw[0]) -replace '^.*[\\/]', '' -replace '\.(exe|cmd|ps1)$', ''
   $rest = @($uw[1..($uw.Count - 1)] | ForEach-Object { ([string]$_).Trim('"', "'") })
-  if ($exe -ieq 'codex' -and $rest[0] -match '^(resume|fork)$') { return $true }
+  # Codex resumes with the `resume` / `fork` subcommands (also after an option: `codex --no-daemon resume --last`).
+  # Its `-c` is a config override and `-C` a working root, so the flags below are for Claude and Antigravity only.
+  $isCodex = ($exe -ieq 'codex')
   foreach ($tok in $rest) {
     if ($tok -eq '--') { break }
-    if ($tok -match '^(-r|--resume|-c|--continue|--conversation)(?:=|$)') { return $true }
+    if ($isCodex) { if ($tok -match '^(resume|fork)$') { return $true } }
+    elseif ($tok -match '^(-r|--resume|-c|--continue|--conversation)(?:=|$)') { return $true }
   }
   return $false
 }

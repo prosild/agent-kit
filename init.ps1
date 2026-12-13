@@ -293,6 +293,7 @@ if ($localDefPath -and (Test-Path -LiteralPath $localDefPath -PathType Leaf)) {
     }
 }
 $hcPrefixLabel = [regex]::Unescape('hc \uC774\uB984 \uC57D\uCE6D')
+$script:ownAgents = $false
 function Resolve-TemplateText([string]$txt, [bool]$isAgents, [bool]$isExisting) {
     $map = @{
         'agent-kit' = $kitPosix
@@ -308,10 +309,14 @@ function Resolve-TemplateText([string]$txt, [bool]$isAgents, [bool]$isExisting) 
     if ($isExisting) {
         $res = [regex]::Replace($res, '(?:[A-Za-z]:/|/|~/)[^\s`"''<>()|]+?/agent-kit(?=/(?:init\.ps1|verify\.ps1|check-tools\.ps1|cleanup\.ps1|update-tools\.ps1|RUNBOOK\.md|EXPERIENCE\.md|PRINCIPLES\.md|skills/|hooks/|templates/|tools/))', $kitPosix)
         if ($isAgents -and $res -notmatch [regex]::Escape($hcPrefixLabel)) {
-            $lineToAdd = "- $hcPrefixLabel ``<p>``: ``$hcp``"
-            if ($res -match '(?m)^# .+\r?\n') {
-                $res = [regex]::Replace($res, '(?m)^(# .+\r?\n)', "`$1$lineToAdd`n", 1)
-            }
+            # Only an AGENTS.md that came from this kit (it points at agent-roles/DESIGNER.md) gets the hc prefix line.
+            # A project's own AGENTS.md is user content: it stays as it is and the prefix is reported instead.
+            if ($res -match 'agent-roles/DESIGNER\.md') {
+                $lineToAdd = "- $hcPrefixLabel ``<p>``: ``$hcp``"
+                if ($res -match '(?m)^# .+\r?\n') {
+                    $res = [regex]::Replace($res, '(?m)^(# .+\r?\n)', "`$1$lineToAdd`n", 1)
+                }
+            } else { $script:ownAgents = $true }
         }
     }
     return $res
@@ -379,8 +384,9 @@ if ($agentsLoadNote) { Write-Output "AGENTS-LOAD: $agentsLoadNote" }
 Write-Output ("CREATED: " + ($(if ($created) { $created -join ', ' } else { '-' })))
 Write-Output ("SKIPPED (already exist): " + ($(if ($skipped) { $skipped -join ', ' } else { '-' })))
 if ($updated) { Write-Output ("UPDATED (placeholders/paths refreshed): " + ($updated -join ', ')) }
+if ($script:ownAgents) { Write-Output "AGENTS: the existing AGENTS.md is not an agent-kit file and was left as it is (hc name prefix for this project: $hcp). The designer adds the kit sections with the user (RUNBOOK.md section 11)." }
 Write-Git $repo
 Write-Tools
-if ($skipped) { Write-Output "NEXT: existing files were preserved. This is not a fresh start; do not overwrite or auto-merge them. Continue with the project instructions, or merge templates per RUNBOOK.md section 11 (handoff/T00.md)." }
+if ($skipped) { Write-Output "NEXT: existing files were preserved. This is not a fresh start; do not overwrite or auto-merge them. Continue with the project instructions, or have the designer merge the templates per RUNBOOK.md section 11 (workers cannot edit instruction files)." }
 else { Write-Output "NEXT: continue with $kitPosix/skills/agent-kit-start/SKILL.md (read DESIGNER.md and agree the project before filling AGENTS.md and SPEC.md)." }
 exit $(if ($script:policyFailed) { 1 } else { 0 })

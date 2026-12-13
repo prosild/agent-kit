@@ -7,8 +7,8 @@
 - 고정 검증: `powershell -NoProfile -ExecutionPolicy Bypass -File <agent-kit>/verify.ps1 -Id <ID>` (Linux는 `pwsh -NoProfile -File ...`). worktree/하위 저장소는 모든 모드에 `-Project <handoff가 있는 폴더> -Repo <저장소·worktree>`를 함께 준다. 작업 ID는 영문·숫자·`-`·`_`만 쓴다(`hc --name`이 `.`을 거부하므로 `.`은 쓰지 않는다).
   - **설계자 착수 전 `-Prepare`**: 인계·명령·`review` 등급·`SPEC.md` 해시·비교 commit을 고정하고 로컬 Git 설정에 `agentkit.projectRoot`를 기록한다(`verify: -` 수동 Git 작업도 기준 고정을 위해 `-Prepare`를 실행할 수 있다). Base 우선순위는 `-Base` → 인계 `base:` → Repo의 로컬 `agentkit.base` → `origin/HEAD` → `main`/`master`.
   - **작업자 기본 실행 → 설계자 `-Accept` → 작업자 제출 직전 `-CheckAccepted`**:
-    - 작업자 실행이 `handoff/<ID>/verify/runs/<실행>/`에 불변 증거(`run.json`, `summary.txt`, `output.txt`, `diff.patch`, `changed.txt`, `test-changes.txt`, `evidence.json`)를 남긴다.
-    - **설계자의 `-Accept`는 기본적으로 검사 명령을 중복 재실행하지 않는다.** 동일 `approval`·동일 `HEAD` 커밋에서 가장 최근 작업자 실행이 `PASS`이고 워킹트리가 깨끗한지 즉시 대조해 `accepted.json`을 기록한다(명령까지 강제 재실행하려면 `-Rerun` 추가).
+    - 작업자 실행이 `handoff/<ID>/verify/runs/<실행>/`에 불변 증거(`run.json`, `summary.txt`, `output.txt`, `diff.patch`, `changed.txt`, `test-changes.txt`, 수동 증거가 있을 때만 `evidence.json`)를 남긴다. 다른 프로세스가 잡고 있어 읽지 못한 증거 파일은 `EVIDENCE` 줄에 `unreadable`로 알리고 검증을 계속한다(수동 수락 `-Accept -Manual`은 거부한다). 기준 커밋 뒤 변경이 없으면 검증 명령을 실행하지 않고 `empty diff`로 실패한다.
+    - **설계자의 `-Accept`는 기본적으로 검사 명령을 중복 재실행하지 않는다.** 동일 `approval`·동일 `HEAD` 커밋의 가장 최근 작업자 실행이 `PASS`이고 워킹트리가 깨끗한지 즉시 대조해 `accepted.json`을 기록한다(다른 커밋의 실행은 보지 않는다. 검토 보고의 `검증 경로`는 같은 커밋의 이전 `PASS` 실행을 가리켜도 된다)(명령까지 강제 재실행하려면 `-Rerun` 추가).
     - `critical` 수락은 검토 보고의 `-ReviewedCommit <전체 해시>`와 `-ReviewReport <경로>`가 모두 필수이며, 보고서 안의 `판정: 진행 가능 | 높음 0`·`검토 commit`(HEAD 일치)·`검증 경로`(수락할 작업자 실행의 `OUT` 또는 수동 증거 경로 일치)를 기계적으로 검증한다. `-Accept`가 실패해도 작업자의 기존 `PASS` 기록은 보존되므로 수정 후 바로 다시 `-Accept`할 수 있다.
     - `verify: -` 수동 검증 Git 작업은 작업자 실행 시 `RESULT: NONE`(exit 3)이 나오며, 설계자가 수동 증거를 직접 확인한 뒤 `verify.ps1 -Id <ID> -Accept -Manual`을 실행하면 현재 `HEAD` 커밋과 증거 해시를 `accepted.json`에 기록해 `direct` 모드 `pre-push` 검증을 통과시킨다. `handoff/<ID>/evidence/`에 증거 파일이 하나도 없거나 기준 커밋 뒤 변경이 없으면 등급과 무관하게 거부하고, 출력의 `EVIDENCE` 줄에 HEAD 커밋보다 오래된 증거를 경고한다.
   - **설계자 직접 구현(`impl: designer`)**: 인계 머리말에 `impl: designer`를 적으면 `-Accept`가 `-ReviewReport <맥락 없는 검토 보고>`를 요구하고 보고의 판정·`검토 commit`·`검증 경로`를 `critical`과 같은 방식으로 대조한다(`-ReviewedCommit`은 선택). `critical` 작업에는 쓸 수 없다.
@@ -40,8 +40,10 @@
 
 ## 5. 병렬 Git 작업 (worktree)
 - 병렬 작업은 저장소 루트의 `.worktrees/<소문자 id>`로 격리한다.
+- **통합 순서**: 병렬 작업은 수락된 순서대로 하나씩 통합한다. 메인 폴더는 기준 브랜치를 체크아웃한 채로 두고, 작업자는 `git -C <프로젝트 폴더> merge --ff-only <작업 브랜치>`로 통합한다(`direct`는 이어서 `git -C <프로젝트 폴더> push`).
+- **기준이 움직였을 때**(앞 작업이 먼저 통합돼 `--ff-only`가 실패하거나 `BASE-MOVED: yes`): 작업자가 worktree에서 `git rebase <기준 브랜치>`(충돌을 풀었으면 보고에 적는다) → `verify.ps1` 재실행 → 보고 갱신 → 설계자 재수락(`critical`·직접 구현 작업은 바뀐 commit의 검토 보고가 필요하다) → 통합. `verify.ps1`은 브랜치가 새 기준을 포함하면 그 기준부터 비교하므로 `diff.patch`·`changed.txt`·`test-changes.txt`에 그 작업의 변경만 남는다(`-Prepare`를 다시 하지 않는다).
 - **기동 전 선행 생성**: 작업자가 메인 루트 파일을 실수로 건드리지 않도록, 작업자를 띄우기 전에 저장소 루트에서 `git worktree add .worktrees/<소문자 id> -b <브랜치>`로 worktree를 먼저 만들고 작업자를 처음부터 `--cwd <worktree 경로>`에서 시작한다(도구 네이티브 `--worktree`는 브랜치·경로 규칙이 달라 쓰지 않는다).
-- `-TrackSpec`이 아닌 저장소에서는 지침·인계·보고·`handoff/<ID>/`·`SPEC.md`·`SESSION_HANDOFF.md`가 메인 프로젝트 폴더에 있으므로, 검증·대조에는 `-Project <프로젝트 폴더> -Repo <worktree 폴더>`를 함께 쓴다(Claude·Antigravity 작업자는 `--add-dir "<프로젝트 폴더>"` 추가). 통합(merge) 확인 뒤 `git worktree remove .worktrees/<소문자 id>`로 정리한다.
+- `-TrackSpec`이 아닌 저장소에서는 지침·인계·보고·`handoff/<ID>/`·`SPEC.md`·`SESSION_HANDOFF.md`가 메인 프로젝트 폴더에 있으므로, 검증·대조에는 `-Project <프로젝트 폴더> -Repo <worktree 폴더>`를 함께 쓴다(Claude·Antigravity 작업자는 `--add-dir "<프로젝트 폴더>"` 추가). worktree 폴더는 작업자가 지우지 않는다(Windows는 실행 중인 터미널의 실행 폴더를 지우지 못한다). 하위 세션을 정리해 작업자 터미널이 닫힌 뒤 설계자가 메인 저장소에서 `git worktree remove .worktrees/<소문자 id>`로 지운다.
 
 ## 6. Herdr
 - 패널에는 설계자와 대화형 작업자만 띄운다. 사용자의 스페이스·탭·세션을 닫지 않고, 사용자 터미널에 명령을 보내지 않는다.
@@ -70,7 +72,10 @@
 - 정리는 사용자가 요청할 때만 `skills/agent-session-cleanup/SKILL.md`와 `cleanup.ps1`로 수행한다(단발성 헤드리스 검토를 쓰면 상주 터미널과 Claude 세션 파일이 처음부터 남지 않는다).
 
 ## 11. 기존 프로젝트에 템플릿 병합
-`init.ps1` 출력에 `SKIPPED`가 있으면 이미 지침 파일이 있는 프로젝트다(`init.ps1 -Target <프로젝트 폴더>`만 실행해도 미치환 토큰과 옮겨진 `agent-kit` 경로는 자동 갱신된다). 템플릿 본문까지 병합할 때는 `handoff/T00.md`(`review: normal`, `verify: -`)로 작업자에게 맡긴다. 기존 저장소에 프로젝트 고유 `CLAUDE.md`가 이미 있으면 상단에 `@AGENTS.md` 한 줄을 넣어 `AGENTS.md`가 함께 읽히게 하고, 과거에 복사된 래퍼 전용 `GEMINI.md`·`CLAUDE.md`는 제거해 이중 읽기를 없앤다.
+`init.ps1` 출력의 `SKIPPED` 목록에 파일이 있으면 이미 지침 파일이 있는 프로젝트다(`init.ps1 -Target <프로젝트 폴더>`만 실행해도 미치환 토큰과 옮겨진 `agent-kit` 경로는 자동 갱신된다).
+- 템플릿 본문 병합은 설계자가 직접 한다(작업자·하위 세션의 지침 파일 변경은 `guard.mjs`가 막는다. Git 제외 파일의 변경이라 `verify.ps1` 수락 대상도 아니다).
+- 프로젝트 자체 `AGENTS.md`가 있던 저장소: `init.ps1`은 그 파일을 고치지 않고 `AGENTS:` 줄로 `hc 이름 약칭`을 알린다. 설계자가 사용자 확인을 받아 `<agent-kit>/templates/AGENTS.md`의 본문(약칭 줄·역할 배정 표·역할 판별·공통 규칙)을 합친다. 그 파일이 Git 추적 중이면 `init.ps1 -GitSetup -Target <저장소 루트> -TrackSpec`으로 바꾼다(추적 중인 지침 파일의 미커밋 변경은 `-TrackSpec`이 아니면 `verify.ps1`을 실패시킨다).
+- 프로젝트 고유 `CLAUDE.md`가 이미 있으면 상단에 `@AGENTS.md` 한 줄을 넣어 `AGENTS.md`가 함께 읽히게 하고, 래퍼 전용 `GEMINI.md`·`CLAUDE.md`는 제거해 이중 읽기를 없앤다.
 
 ## 12. 에이전트 카탈로그·역할 교체
 세 도구는 세션을 시작한 프로젝트 폴더의 `AGENTS.md`를 자동으로 읽는다. 프로젝트 루트 `AGENTS.md` 역할 배정 표만 고치면 역할을 바꿀 수 있다.
@@ -81,7 +86,7 @@
 |---|---|---|---|---|---|---|
 | Codex | `tools/codex.md` | 확인(2026-11-18, `codex --no-daemon`) | 확인(2026-11-14, 대화형 `--no-daemon`) | 확인(2026-11-25·12-01, `codex exec` 비대화형 `cell_review`) | `~/.codex/hooks.json` (`/hooks` 신뢰) | `~/.agents/skills` 링크 |
 | Claude | `tools/claude.md` | 기록 없음(`claude`) | 확인(2026-11-14, `claude --permission-mode auto`) | 확인(2026-11-25·12-01, `$null \| claude -p --permission-mode dontAsk`) | 플러그인 `hooks/hooks.json` 또는 `~/.claude/settings.json` | 플러그인(제자리) 또는 `~/.claude/skills` 링크 |
-| Antigravity | `tools/antigravity.md` | 확인(2026-12-01, `agy` · Herdr 자식 제어·상태 보고 확인) | 대화형 기동·보고 확인(`agy --mode auto --sandbox`; `probes/` 미실시) | 확인(2026-11-14 대화형 · 2026-12-01 단발성 `$null \| agy --mode accept-edits --sandbox --settings ... -p` 완주 확인) | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
+| Antigravity | `tools/antigravity.md` | 확인(2026-12-01, `agy` · Herdr 자식 제어·상태 보고 확인) | 대화형 기동·보고 확인(`agy --mode auto --sandbox`; `probes/` 미실시) | 확인(2026-11-14 대화형 · 2026-12-13 단발성 `$null \| agy --mode accept-edits --sandbox --settings ... -p` 빈틈·완료 전 검토 합격선 통과) | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
 
 ## 13. 테스트 자격증명·브라우저
 - 테스트 계정·쿠키·저장 상태 파일은 `handoff/<ID>/` 안에 새로 만들고 테스트 도구의 인자로만 넘긴다(열람·복사·기존 파일 덮어쓰기 및 `curl -v`/`-i`/`--trace` 헤더 출력은 `guard.mjs`가 차단한다).

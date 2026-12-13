@@ -31,9 +31,10 @@
 ## 4. 위임과 수락
 - 큰 작업·`critical` 작업·병렬 작업의 구현·검증·Git·배포는 작업자에게 맡긴다.
 - **직접 구현**(작은 일반 작업, `impl: designer`):
-  1. `verify.ps1 -Id <ID> -Prepare` → 작업 브랜치에서 구현·테스트·커밋 → `verify.ps1 -Id <ID>`가 `RESULT: PASS`일 때까지 고친다(브랜치·커밋·검증·보고 방식은 `agent-roles/WORKER.md`의 수행 순서 2~5와 보고 양식을 따른다).
+  1. `verify.ps1 -Id <ID> -Prepare` → 작업 브랜치에서 구현·테스트·커밋 → `verify.ps1 -Id <ID>`가 `RESULT: PASS`일 때까지 고친다(`verify: -`이면 `RESULT: NONE`이 정상이고 확인한 증거를 `handoff/<ID>/evidence/`에 남긴다. 브랜치·커밋·검증·보고 방식은 `agent-roles/WORKER.md`의 수행 순서 2~5와 보고 양식을 따른다).
   2. `handoff/<ID>-report.md`를 작업자 보고 양식으로 쓰고, `<agent-kit>/skills/agent-delegate/SKILL.md` 4절의 헤드리스 명령으로 맥락 없는 완료 전 검토를 받는다(`높음`은 고쳐 재검증한 뒤 1회 재검토).
-  3. `verify.ps1 -Id <ID> -Accept -ReviewReport <검토 보고 경로>`로 수락한다. 만든 쪽은 자기 결과를 수락하지 못하므로 검토 보고가 없으면 스크립트가 거부한다.
+  3. `verify.ps1 -Id <ID> -Accept -ReviewReport <검토 보고 경로>`로 수락한다(`verify: -`이면 `-Manual` 추가. 검토 보고가 없으면 스크립트가 거부한다).
+  4. 제출도 직접 한다: `verify.ps1 -Id <ID> -CheckAccepted` 뒤 `agent-roles/WORKER.md` 수행 순서 9의 제출 방식별 절차를 따른다(`pr`은 이때 작업 브랜치를 push하고 PR을 만든다).
 - 위임 전 Git 작업은 `verify.ps1 -Id <ID> -Prepare`로 인계·기준 커밋을 고정하고, `<agent-kit>/skills/agent-delegate/worker.md` 절차로 작업자를 실행한다. `SESSION_HANDOFF.md` 현황 표는 설계자만 갱신한다(`doing` → `review`/`blocked`/`failed` → `done`). 사용자가 작업을 접기로 하면 `verify.ps1 -Id <ID> -Cancel`로 승인을 닫고 `failed`로 둔다.
 - 작업자가 원인이 같은 실패를 2회 연속 겪거나 `max verify failures`에 도달하면 무작정 재시도시키지 말고 `<agent-kit>/RUNBOOK.md` 15절에 따라 인계·검증 결함부터 점검한다.
 - **수락 전 확인** (작업자가 구현한 `normal` 작업은 설계자가 유일한 코드 검토자다):

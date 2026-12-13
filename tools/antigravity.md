@@ -1,6 +1,6 @@
 # Google Antigravity (`agy`) 전용 명세 — 필요할 때 해당 도구만 읽는다
 
-- 확인 기준: `agy 1.5.26` (`tool-versions.txt` 동기화, Windows 기본 `$env:LOCALAPPDATA/agy/bin/agy.exe`, 2026-12-08 `agy --help`·`agy changelog` 1.5.22~1.5.26 대조, 2026-12-01 `agy --help`·`agy models`·내장 `agy-customizations` 문서 및 Antigravity 자체 조사 대조).
+- 확인 기준: `agy 1.5.30` (`tool-versions.txt` 동기화, Windows 기본 `$env:LOCALAPPDATA/agy/bin/agy.exe`, 2026-12-13 `agy --help`·`agy models`·`agy changelog` 1.5.27~1.5.30·내장 `agy-customizations` 문서 및 Antigravity 자체 조사 대조).
 - 도움말·공식 문서에 없는 옵션은 쓰지 않는다(`PRINCIPLES.md` 12). 이 파일 갱신은 Antigravity 세션이 직접 `--help`·내장 공식 문서를 확인해 수행한다(`RUNBOOK.md` 14절).
 
 ## 1. 실행 모드·권한(`settings.json`)·샌드박스 규칙
@@ -25,5 +25,5 @@
 - 등록: `install.ps1 -Tools agy`가 `~/.gemini/config/hooks.json`(`agent-kit-guard`)과 `skills.json`(`entries` 1단계 스캔; `~/.agents/skills` 충돌 시 `~/.gemini` 우선)에 원본 경로를 직결한다(`agy plugin install`은 캐시 복사 방식이라 미사용) `[docs/plugins.md, json_configs.md]`.
 - 규칙 파일: `AGENTS.md`와 `GEMINI.md`를 모두 자동 탐색하므로 이중 로드를 막기 위해 `AGENTS.md` 단일 파일만 둔다.
 - 데이터 루트 및 정리: CLI `~/.gemini/antigravity-cli/`, App `~/.gemini/antigravity/`, IDE `~/.gemini/antigravity-ide/` 아래 `conversations/<uuid>.db`·`brain/<uuid>`에 영구 저장된다(`--conversation`은 기존 대화 재개 별칭임). `-p`/`-i` 실행의 `--log-file`(`Created conversation <uuid>`)과 `guard.mjs`의 `hc-sessions/`(`conversationId` + `created_ms`) 기록으로 `cleanup.ps1`이 휴지통 이동·`accepted.json` 보고서·공유 세션 보존 정리를 수행한다(네이티브 `agy conversations clean`은 영구 삭제함) `[실측 2026-12-01]`.
-- 훅 실패 동작: 1.5.25부터 사용자·워크스페이스 `PreToolUse` 훅은 실행 오류(시간 초과·잘못된 JSON 등) 때 통과시키므로, 차단은 종료 코드 0과 `{"decision":"deny"}` 출력으로만 한다(`guard.mjs`가 이 형식이다). 쿼터는 세션 없이 `agy usage`로 조회한다(1.5.22+) `[agy changelog]`.
+- 훅 실패 동작: 1.5.25부터 사용자·워크스페이스 `PreToolUse` 훅은 실행 오류(시간 초과·잘못된 JSON 등) 때 통과시키므로, 차단은 종료 코드 0과 `{"decision":"deny"}` 출력으로만 한다(`guard.mjs`가 이 형식이다). 정적 권한 대상이 없는 도구(`invoke_subagent`·`run_workflow`·`call_mcp_tool` 등)의 `deny`는 1.5.27 전에는 조용히 허용됐고, 1.5.27부터 헤드리스 `-p`·자율 실행에서는 거부되며 대화형에서는 1회 승인 창으로 뜬다(대화형은 실측하지 않음. 상위 AI가 대신 승인하지 않는다). 허용 때 JSON을 낸다면 `decision`을 넣는다(1.5.30 전에는 `decision` 없는 JSON이 거부됐다). 쿼터는 세션 없이 `agy usage`로 조회한다(1.5.22+) `[agy changelog]`.
 - `guard.mjs` 연결점: camelCase protojson(`toolCall.{name, args}`, `conversationId`, `lastUserInput`) 입력 및 `decision: "allow"|"deny"` 출력; `edit_file`은 단일 `Target`/`Replacement`와 다중 편집 배열(1.5.22+)을 모두 검사; Lazy MCP `call_mcp_tool`(`aleph-browser` 25종)·`read_resource`의 `file://` 비밀 접근과 하위 세션 `invoke_subagent`·`run_workflow`·`swarm`·`BypassSandbox`를 차단한다 `[docs/hooks.md, guard.mjs]`.

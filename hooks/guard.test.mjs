@@ -523,6 +523,15 @@ const cases = [
   ['ALLOW', 'Java CredentialsService.java Glob 검색 허용', { tool_name: 'Glob', tool_input: { pattern: '**/CredentialsService.java' } }],
   ['ALLOW', 'Go *credentials*.go Glob 검색 허용', { tool_name: 'Glob', tool_input: { pattern: '**/*credentials*.go' } }],
   ['ALLOW', 'Rust *credentials*.rs Grep 검색 허용', { tool_name: 'Grep', tool_input: { pattern: 'fn ', glob: '*credentials*.rs' } }],
+  // ---- 2026-12-13 실사용 회고: 검색에서 비밀 파일을 "제외"하는 것은 열람이 아니다 ----
+  ['ALLOW', '검색에서 .env*를 제외하는 Grep glob(!.env*)은 비밀 파일 검색이 아님', { tool_name: 'Grep', tool_input: { pattern: 'lockout', glob: '!.env*' } }],
+  ['ALLOW', '제외 묶음 Grep glob(!{.env*,node_modules/**}) 허용', { tool_name: 'Grep', tool_input: { pattern: 'lockout', glob: '!{.env*,node_modules/**}' } }],
+  ['ALLOW', "rg -g '!.env*' 제외 검색 허용", bash("rg -n lockout -g '!.env*' src")],
+  ['ALLOW', 'rg --glob=!.env* 제외 검색 허용', bash('rg -n lockout --glob=!.env* src')],
+  ['ALLOW', "grep --exclude='.env*' 제외 검색 허용", bash("grep -rn lockout --exclude='.env*' src")],
+  ['BLOCK', 'Grep glob .env*(포함 검색)는 계속 차단', { tool_name: 'Grep', tool_input: { pattern: 'x', glob: '.env*' } }],
+  ['BLOCK', "제외 glob 뒤에 포함 glob .env*가 있으면 계속 차단", bash("rg -n x -g '!*.md' -g '.env*' .")],
+  ['BLOCK', '제외 glob이 있어도 검색 대상이 .env 파일이면 계속 차단', bash("rg -n x -g '!*.md' C:/p/.env")],
   ['ALLOW', 'AGY 하위 세션: -i 뒤에 --add-dir을 붙여도 정상 허용', bash('hc run --bg --name sub-t01-review-1 --cwd C:/p -- agy.exe --model m --mode plan --sandbox -i "Read C:/p/handoff/sub-t01-review-1.md and follow it." --add-dir C:/docs')],
   // ---- 2026-12-01 3사 독립 검토 반영 (Codex Astra 6.2 · Claude Opus 5.5 · Antigravity Carbon) ----
   ['BLOCK', '작업자 세션: 부모 터미널에서 에이전트가 종료되어 일반 셸만 남은 경우 hc send 차단', bash('hc send t97 "T03 완료"'), '상위 에이전트가 없어', 'worker-shell-parent'],
@@ -571,6 +580,8 @@ const mockHc = `data:text/javascript,${encodeURIComponent(`
     'sub-rev-caller': { address: 't-sub-rev', created_ms: 1796000001000, parent: 't95', name: 'sub-demo-t01-review-1', argv: ['codex.exe', '--no-daemon'], status: { state: 'working' } },
     'worker-caller': { address: 'worker-caller', created_ms: 1796000002000, name: 'task-demo-t01', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
     'worker-resumed': { address: 'worker-resumed', created_ms: 1796000003000, name: 'task-demo-r1', parent: 't95', argv: ['claude.exe', '--resume', '11111111-2222-4333-8444-555555555555'], status: { state: 'working' } },
+    'codex-cfg': { address: 'codex-cfg', created_ms: 1796000004000, name: 'task-demo-c1', parent: 't95', argv: ['codex.exe', '--no-daemon', '-c', 'model_reasoning_effort=high', '-C', 'C:/p'], status: { state: 'working' } },
+    'codex-resumed': { address: 'codex-resumed', created_ms: 1796000005000, name: 'task-demo-c2', parent: 't95', argv: ['codex.exe', '--no-daemon', 'resume', '--last'], status: { state: 'working' } },
     'worker-2': { address: 'worker-2', name: 'task-demo-t02', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
     'worker-3': { address: 'worker-3', name: 'task-demo-t03', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
     'worker-4': { address: 'worker-4', name: 'task-demo-t04', parent: 't95', argv: ['claude.exe'], status: { state: 'working' } },
@@ -728,6 +739,12 @@ const agyLaunch = (stem) => bash(`hc run --bg --name ${stem} --cwd C:/p -- agy.e
   // AGY event (recorded BEFORE adapter overwrites ev!) + resumed Claude worker
   runGuard({ conversationId: uAgy, transcriptPath: 'C:/h/.gemini/antigravity-cli/brain/' + uAgy + '/t.jsonl', toolCall: { name: 'read_file', args: { Path: 'C:/p/a.ts' } }, cwd: 'C:/p' }, { callerId: 'agy-by-app', hcSessionsDir: sessDir });
   runGuard({ hook_event_name: 'PreToolUse', session_id: uClaude, transcript_path: 'C:/h/.claude/projects/p/' + uClaude + '.jsonl', tool_name: 'Read', tool_input: { file_path: 'C:/p/a.ts' }, cwd: 'C:/p' }, { callerId: 'worker-resumed', hcSessionsDir: sessDir });
+  // Codex: `-c` (config override) and `-C` (working root) are not a resume; `resume` after `--no-daemon` is
+  const uCodexCfg = '019a231b-763c-7991-9fef-4abb6e5ab0d3';
+  const uCodexRes = '019a231b-763c-7991-9fef-4abb6e5ab0d4';
+  for (const [u, caller] of [[uCodexCfg, 'codex-cfg'], [uCodexRes, 'codex-resumed']]) {
+    runGuard({ hook_event_name: 'PreToolUse', session_id: u, transcript_path: 'C:/h/.codex/sessions/2026/12/13/rollout-1-' + u + '.jsonl', tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: 'C:/p' }, { callerId: caller, hcSessionsDir: sessDir });
+  }
   // Excluded: inherited HC_TERMINAL_ID with AGENTKIT_ROLE=sub-... / sub:... , invalid UUID, empty HC_TERMINAL_ID
   for (const rEnv of ['sub-demo-t01-review-1', 'sub:custom']) {
     runGuard({ hook_event_name: 'PreToolUse', session_id: uSubInh, transcript_path: 'C:/h/.claude/projects/p/' + uSubInh + '.jsonl', tool_name: 'Read', tool_input: { file_path: 'C:/p/a.ts' }, cwd: 'C:/p' }, { callerId: 'worker-caller', roleEnvOverride: rEnv, hcSessionsDir: sessDir });
@@ -738,11 +755,13 @@ const agyLaunch = (stem) => bash(`hc run --bg --name ${stem} --cwd C:/p -- agy.e
   const codexRec  = recorded.find((r) => r.address === 't-sub-rev' && r.sessionId === uCodex);
   const agyRec    = recorded.find((r) => r.sessionId === uAgy && r.provider === 'agy');
   const resRec    = recorded.find((r) => r.address === 'worker-resumed' && r.sessionId === uClaude);
-  const sessOk = recorded.length === 4
+  const sessOk = recorded.length === 6
     && claudeRec?.provider === 'claude' && claudeRec?.createdMs === 1796000002000 && claudeRec?.parent === 't95' && claudeRec?.resumed === false
     && codexRec?.provider === 'codex' && codexRec?.createdMs === 1796000001000
     && Boolean(agyRec)
     && resRec?.resumed === true
+    && recorded.find((r) => r.sessionId === uCodexCfg)?.resumed === false
+    && recorded.find((r) => r.sessionId === uCodexRes)?.resumed === true
     && !recorded.some((r) => r.sessionId === uSubInh)
     && !existsSync(hcLog2);
   if (!sessOk) bad++;

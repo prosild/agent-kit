@@ -120,12 +120,19 @@ function Spec-Hash { if (Test-Path -LiteralPath $specPath -PathType Leaf) { retu
 
 function Collect-Evidence([long]$headEpoch) {
     $evidenceDir = Join-Path $task 'evidence'
-    $evidenceList = @(); $staleEvidence = @()
+    $evidenceList = @(); $staleEvidence = @(); $unreadable = @()
     if (Test-Path -LiteralPath $evidenceDir -PathType Container) {
         $evPrefix = [IO.Path]::GetFullPath($evidenceDir).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
         foreach ($ef in @(Get-ChildItem -LiteralPath $evidenceDir -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName)) {
             $rel = $ef.FullName.Substring($evPrefix.Length).Replace('\', '/')
-            $ehash = (Get-FileHash -LiteralPath $ef.FullName -Algorithm SHA256).Hash
+            # A file another process still holds open (a build daemon's log, a command output redirected into evidence/)
+            # cannot be hashed. Record it as unreadable instead of aborting the run before its summary is written.
+            $ehash = ''
+            for ($try = 0; $try -lt 3 -and -not $ehash; $try++) {
+                try { $ehash = (Get-FileHash -LiteralPath $ef.FullName -Algorithm SHA256 -ErrorAction Stop).Hash }
+                catch { if ($try -lt 2) { Start-Sleep -Milliseconds 400 } }
+            }
+            if (-not $ehash) { $ehash = 'UNREADABLE'; $unreadable += $rel }
             $mtimeUtc = $ef.LastWriteTimeUtc
             $mtimeEpoch = [DateTimeOffset]::new($mtimeUtc).ToUnixTimeSeconds()
             $stale = ($headEpoch -gt 0 -and ($mtimeEpoch + 60) -lt $headEpoch)
@@ -133,7 +140,46 @@ function Collect-Evidence([long]$headEpoch) {
             $evidenceList += [ordered]@{ path=$rel; sha256=$ehash; mtimeUtc=$mtimeUtc.ToString('o'); stale=$stale }
         }
     }
-    return @{ list = $evidenceList; stale = $staleEvidence }
+    return @{ list = $evidenceList; stale = $staleEvidence; unreadable = $unreadable }
+}
+function Format-Unreadable($names) { return "WARN $(@($names).Count) file(s) unreadable, held open by another process ($(@($names) -join ', ')); stop that process (for example gradlew --stop) or keep command output outside evidence/" }
+function Test-Ancestor([string]$older, [string]$newer) {
+    $savedAnc = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & git -C $queryRepo merge-base --is-ancestor $older $newer 2>$null; return ($LASTEXITCODE -eq 0) }
+    catch { return $false } finally { $ErrorActionPreference = $savedAnc }
+}
+# The commit the change is compared from. Normally the base commit pinned by -Prepare. When the base branch moved on
+# afterwards (another task was integrated) and this branch already contains the new base (rebased or merged), compare
+# from the newest base commit the branch contains, so diff.patch, changed.txt and the test-change signals show this
+# task's own changes only.
+function Get-DiffBase {
+    $pinned = [string]$approved.baseCommit
+    $tip = ((Read-Git @('rev-parse', '--verify', '--quiet', '--end-of-options', "$($approved.baseRef)^{commit}") -Probe) -join '').Trim()
+    if ($tip -and $tip -ne $pinned) {
+        $mb = ((Read-Git @('merge-base', 'HEAD', $tip) -Probe) -join '').Trim()
+        # Not when the base ref is this branch itself (`-Base HEAD`) or already contains HEAD (the task was integrated):
+        # the branch then has no commit of its own after that point and the pinned base stays the comparison point.
+        if ($mb -and $mb -ne $pinned -and $mb -ne (Head) -and (Test-Ancestor $pinned $mb)) { return @{ commit = $mb; tip = $tip } }
+    }
+    return @{ commit = $pinned; tip = $tip }
+}
+# The run folder a review report names in its 검증 경로 line, when that folder is a PASS verify run of this approval on
+# the given commit. The worker may have verified the same commit again after the review (a newer run folder); the run
+# the reviewer actually read stays valid for acceptance.
+function Find-ReviewedRun([string]$reportArg, [string]$commitNow) {
+    if (-not $reportArg) { return $null }
+    $rp = if ([IO.Path]::IsPathRooted($reportArg)) { $reportArg } else { Join-Path $Project $reportArg }
+    if (-not (Test-Path -LiteralPath $rp -PathType Leaf)) { return $null }
+    $pathLine = @([IO.File]::ReadAllLines($rp, [Text.Encoding]::UTF8) | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 12 | Where-Object { $_ -match '^검증\s*경로\s*:' }) | Select-Object -First 1
+    if (-not $pathLine -or $pathLine -notmatch '^검증\s*경로\s*:\s*(.*)$') { return $null }
+    $raw = $Matches[1].Trim().Trim('"', "'", '`')
+    if (-not $raw) { return $null }
+    $full = if ([IO.Path]::IsPathRooted($raw)) { [IO.Path]::GetFullPath($raw) } else { [IO.Path]::GetFullPath((Join-Path $Project $raw)) }
+    if (-not (Test-Path -LiteralPath $full -PathType Container)) { return $null }
+    if (-not (Test-SamePath (Split-Path -Parent $full) (Join-Path $latest 'runs'))) { return $null }
+    $rj = Read-Json (Join-Path $full 'run.json')
+    if ($rj -and (-not $rj.kind -or $rj.kind -eq 'verify') -and $rj.result -eq 'PASS' -and $rj.approval -eq $approved.approval -and $rj.commit -eq $commitNow) { return $rj }
+    return $null
 }
 
 $isWinHost = ($env:OS -eq 'Windows_NT')
@@ -329,14 +375,16 @@ if ($CheckAccepted) {
     Write-Output 'RESULT: PASS (accepted tip unchanged; compare remote PR head separately)'; exit 0
 }
 
-# Locate the most recent worker run for this approval, without letting a prior -Accept overwrite or destroy it.
-function Find-LatestWorkerRun {
+# Locate the most recent worker run of this approval on the given commit, without letting a prior -Accept overwrite or
+# destroy it. Runs of other commits (a side commit verified in between) do not hide a PASS on the commit being accepted.
+function Find-LatestWorkerRun([string]$commitNow) {
     $runsDir = Join-Path $latest 'runs'
     if (Test-Path -LiteralPath $runsDir -PathType Container) {
         $dirs = @(Get-ChildItem -LiteralPath $runsDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
         foreach ($d in $dirs) {
             $rj = Read-Json (Join-Path $d.FullName 'run.json')
             if (-not $rj) { continue }
+            if ($rj.approval -ne $approved.approval -or $rj.commit -ne $commitNow) { continue }
             if (([string]$rj.result).StartsWith('FAIL')) { return $rj }
             if (-not $rj.kind -or $rj.kind -eq 'verify') { return $rj }
         }
@@ -367,8 +415,9 @@ if ($Accept) {
         $evDir = Join-Path $task 'evidence'
         # A manual acceptance has no command run behind it, so the evidence files are the only record of what was checked.
         if ($evAccept.list.Count -eq 0) { Fail "manual acceptance requires evidence files under handoff/$Id/evidence (what was checked and what it showed)" }
+        if ($evAccept.unreadable.Count) { Fail "manual acceptance needs every evidence file readable: $(Format-Unreadable $evAccept.unreadable)" }
         $reviewInfo = Validate-ReviewReport $ReviewReport $head $needsReview '' $evDir
-        $diffCheck = @(Read-Git @('diff', "$($approved.baseCommit)...HEAD"))
+        $diffCheck = @(Read-Git @('diff', "$((Get-DiffBase).commit)...HEAD"))
         if ($diffCheck.Count -eq 0) { Fail 'empty diff (nothing was committed since the base commit)' }
         $specHashNow = Spec-Hash
         $manualRec = [ordered]@{
@@ -383,11 +432,15 @@ if ($Accept) {
         Write-Output 'RESULT: PASS (manual acceptance recorded)'; exit 0
     }
 
-    $workerRun = Find-LatestWorkerRun
+    $workerRun = Find-LatestWorkerRun $head
     $existingAccepted = Read-Json $acceptedPath
     if (-not $workerRun -or $workerRun.result -ne 'PASS' -or $workerRun.approval -ne $approved.approval -or $workerRun.commit -ne $head) {
         Fail 'acceptance requires a prior worker PASS on this commit and approval'
     }
+    # The latest run of this commit passed. If the review report names an earlier PASS run of the same commit, accept
+    # against the run the reviewer read instead of rejecting the report for pointing at an older folder.
+    $reviewedRun = Find-ReviewedRun $ReviewReport $head
+    if ($reviewedRun) { $workerRun = $reviewedRun }
     $reviewInfo = Validate-ReviewReport $ReviewReport $head $needsReview ([string]$workerRun.run) ''
     # Prevent duplicate re-acceptance without destroying the valid existing acceptance (`-CheckAccepted` remains valid).
     if ($existingAccepted -and $existingAccepted.approval -eq $approved.approval -and $existingAccepted.commit -eq $head -and (Test-SamePath ([string]$existingAccepted.workerRun) ([string]$workerRun.run)) -and -not $Rerun) {
@@ -411,6 +464,7 @@ if ($Accept) {
         Write-Output "ID: $Id"; Write-Output "REPO: $Repo"; Write-Output "COMMIT: $head"
         Write-Output "APPROVAL: $($approved.approval)"; Write-Output "SPEC-CHANGED: $specChanged"
         Write-Output "VERIFIED-RUN: $($workerRun.run)"
+        if ($evAccept.unreadable.Count) { Write-Output "EVIDENCE: $(Format-Unreadable $evAccept.unreadable)" }
         Write-Output 'RESULT: PASS (accepted from verified worker run; check command not re-executed)'
         exit 0
     }
@@ -444,9 +498,11 @@ $before = State
 $commit = (Read-Git @('log', '-1', '--format=%H %cI')) -join ''
 Save 'status.txt' (@($before.tracked) + @($before.untracked | ForEach-Object { "?? $_" }) + @($before.hidden | ForEach-Object { "hidden: $_" }))
 Save 'files.txt' @(Read-Git @('ls-files'))
-$diff = @(Read-Git @('diff', "$($approved.baseCommit)...HEAD"))
+$diffBaseInfo = Get-DiffBase
+$diffBase = [string]$diffBaseInfo.commit; $baseTip = [string]$diffBaseInfo.tip
+$diff = @(Read-Git @('diff', "$diffBase...HEAD"))
 Save 'diff.patch' $diff
-$names = @(Read-Git @('diff', '--name-status', "$($approved.baseCommit)...HEAD"))
+$names = @(Read-Git @('diff', '--name-status', "$diffBase...HEAD"))
 Save 'changed.txt' $names
 
 # Test modification / weakening signals (covers separator paths, CamelCase *Tests.cs/*.java/*.kt, Rust #[cfg(test)], Go t.Fatal, pytest.skip, etc.)
@@ -478,19 +534,26 @@ Save 'test-changes.txt' $testReport
 $headEpochRaw = (Read-Git @('log', '-1', '--format=%ct')) -join ''
 $headEpoch = 0L; [void][long]::TryParse($headEpochRaw, [ref]$headEpoch)
 $evInfo = Collect-Evidence $headEpoch
-$evidenceList = $evInfo.list; $staleEvidence = $evInfo.stale
+$evidenceList = $evInfo.list; $staleEvidence = $evInfo.stale; $unreadableEvidence = $evInfo.unreadable
 if ($evidenceList.Count) { Write-Json (Join-Path $out 'evidence.json') $evidenceList }
 
 $started = (Get-Date).ToString('o'); $code = 1; $isWin = ($env:OS -eq 'Windows_NT')
-Push-Location -LiteralPath $Repo
-try {
-    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+# Nothing committed since the base: the run fails either way, so do not spend the check command's run time on it.
+$ranCommand = ($diff.Count -gt 0)
+if ($ranCommand) {
+    Push-Location -LiteralPath $Repo
     try {
-        $raw = if ($isWin) { @(& cmd /d /c $cmd 2>&1) } else { @(& /bin/sh -c $cmd 2>&1) }
-        $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $saved }
-    Save 'output.txt' $raw
-} finally { Pop-Location }
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            $raw = if ($isWin) { @(& cmd /d /c $cmd 2>&1) } else { @(& /bin/sh -c $cmd 2>&1) }
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $saved }
+        Save 'output.txt' $raw
+    } finally { Pop-Location }
+} else {
+    $raw = @(); $code = 0
+    Save 'output.txt' @('(check command not run: empty diff)')
+}
 $finished = (Get-Date).ToString('o')
 
 # Detect build-cache replays and 0-test runs without false-failing multi-target Rust (`cargo test` doc-tests = 0 when unit tests ran).
@@ -544,17 +607,15 @@ if ($changed -like 'yes*') { $why += 'the command changed tracked files' }
 if ($afterHead -ne $head) { $why += 'HEAD changed during command' }
 if ((Handoff-Hash) -ne $handoffHash) { $why += 'handoff changed during command' }
 $why += @($gitErrors)
-if ($diff.Count -eq 0) { $why += 'empty diff' }
+if ($diff.Count -eq 0) { $why += 'empty diff (nothing committed since the base commit; check command not run)' }
 $result = if ($why.Count) { 'FAIL ' + ($why -join '; ') } else { 'PASS' }
 
-$baseTip = (Read-Git @('rev-parse', '--verify', '--quiet', '--end-of-options', "$($approved.baseRef)^{commit}") -Probe) -join ''
-$isAncestor = $true
-$savedAnc = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-try {
-    & git -C $queryRepo merge-base --is-ancestor $approved.baseCommit HEAD 2>$null
-    $isAncestor = ($LASTEXITCODE -eq 0)
-} catch { $isAncestor = $false } finally { $ErrorActionPreference = $savedAnc }
-$mergeCommits = @(Read-Git @('rev-list', '--merges', "$($approved.baseCommit)..HEAD") -Probe)
+$isAncestor = Test-Ancestor ([string]$approved.baseCommit) 'HEAD'
+$mergeCommits = @(Read-Git @('rev-list', '--merges', "$diffBase..HEAD") -Probe)
+$baseMoved = if (-not $isAncestor) { 'WARN HEAD does not descend from pinned BASE-COMMIT' }
+    elseif ($diffBase -ne [string]$approved.baseCommit) { "yes; this branch contains the new base, compared from $diffBase (own changes only)" }
+    elseif ($baseTip -and $baseTip -ne [string]$approved.baseCommit) { 'yes; this branch is still on the pinned base (rebase onto the base before integrating, RUNBOOK section 5)' }
+    else { 'no' }
 $specHash = Spec-Hash
 $approvedSpecHash = if ($approved.PSObject.Properties['specHash']) { [string]$approved.specHash } else { '' }
 $specChanged = if ($approvedSpecHash -and $specHash -ne $approvedSpecHash) { 'yes (SPEC.md changed since -Prepare)' } elseif (-not $approvedSpecHash -and $specHash) { 'yes (SPEC.md added since -Prepare)' } else { 'no' }
@@ -566,7 +627,7 @@ $summary = @(
     "DIRTY: $(if ($before.dirty) { "yes ($($before.hidden.Count) hidden, see status.txt)" } else { 'no' })",
     "CHANGED-BY-COMMAND: $changed",
     "BASE: $($approved.baseRef)", "BASE-COMMIT: $($approved.baseCommit)",
-    "BASE-MOVED: $(if (-not $isAncestor) { 'WARN HEAD does not descend from pinned BASE-COMMIT' } elseif ($baseTip -and $baseTip -ne $approved.baseCommit) { 'yes; pinned base used, ask designer before incorporating new base changes' } else { 'no' })",
+    "BASE-MOVED: $baseMoved",
     "DIFF-LINES: $($diff.Count)$(if (-not $diff.Count) { '   WARN empty diff' })$(if ($mergeCommits.Count) { "   WARN $($mergeCommits.Count) merge commit(s) in range" })",
     "TEST-CHANGES: $($signals.Count)$(if ($signals.Count) { ' signal(s); inspect test-changes.txt and diff before accepting' })$(if ($addedTests.Count) { " (added tests: $($addedTests.Count))" })"
 )
@@ -574,7 +635,7 @@ if ($after.specPending.Count) {
     $summary += "SPEC-PENDING: $($after.specPending.Count) instruction file change(s) not committed (-TrackSpec: ignored by the clean-tree check; commit them as agreed in SPEC.md)"
 }
 if ($evidenceList.Count) {
-    $summary += "EVIDENCE: $($evidenceList.Count) file(s)$(if ($staleEvidence.Count) { "; WARN $($staleEvidence.Count) file(s) older than HEAD commit ($($staleEvidence -join ', '))" } else { ' (all current)' })"
+    $summary += "EVIDENCE: $($evidenceList.Count) file(s)$(if ($staleEvidence.Count) { "; WARN $($staleEvidence.Count) file(s) older than HEAD commit ($($staleEvidence -join ', '))" } else { ' (all current)' })$(if ($unreadableEvidence.Count) { "; $(Format-Unreadable $unreadableEvidence)" })"
 }
 $excerptLines = @()
 if ($code -ne 0 -and $outLines.Count -gt 0) {
@@ -598,7 +659,7 @@ if ($code -ne 0 -and $outLines.Count -gt 0) {
     if ($excerptLines.Count) { Save 'failure-excerpt.txt' $excerptLines }
 }
 
-$summary += @("COMMAND: $cmd", "STARTED: $started", "FINISHED: $finished", "EXIT: $code", "OUT: $out")
+$summary += @("COMMAND: $cmd", "STARTED: $started", "FINISHED: $finished", "EXIT: $(if ($ranCommand) { $code } else { 'not run' })", "OUT: $out")
 if ($excerptLines.Count) {
     $summary += "FAILURE-EXCERPT: $($excerptLines.Count) of $($outLines.Count) line(s) (full output in output.txt)"
     $summary += $excerptLines
@@ -608,7 +669,7 @@ Save 'summary.txt' $summary
 $record = [ordered]@{
     kind=$(if ($Accept) { 'accept' } else { 'verify' })
     result=$result; commit=$head; approval=$approved.approval; handoffHash=$handoffHash; specHash=$specHash
-    command=$cmd; run=$out; workerRun=$(if ($Accept -and $workerRun) { [string]$workerRun.run } else { $out }); reviewedCommit=$ReviewedCommit
+    command=$cmd; run=$out; workerRun=$(if ($Accept -and $workerRun) { [string]$workerRun.run } else { $out }); reviewedCommit=$ReviewedCommit; diffBase=$diffBase
     reviewReport=$reviewInfo.path; reviewVerdict=$reviewInfo.verdict; evidence=$evidenceList
 }
 Write-Json (Join-Path $out 'run.json') $record

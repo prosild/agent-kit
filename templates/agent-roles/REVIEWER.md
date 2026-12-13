@@ -13,7 +13,7 @@
 5. **검증 가능성과 위험 등급**: 완료 기준·인수 조건을 명령이나 증거로 판정할 수 있는지, `review` 등급(`normal`/`critical`)이 작업 위험도에 맞는지.
 
 ## 완료 전 검토 (`review: critical` 작업과 설계자가 직접 구현한 작업의 결과물)
-만든 쪽의 보고(`handoff/<ID>-report.md`)의 통과 서술(`PASS`·`문제없음`)은 근거로 삼지 않고, 제공된 검증 산출물(`OUT` 폴더의 `summary.txt`·`output.txt`·`changed.txt`·`test-changes.txt`·`diff.patch`·`evidence.json`)과 실제 코드를 직접 대조해 아래 7가지를 점검한다(7번 남긴 위험 누락 여부는 작업자 보고와 원문 결과를 대조):
+만든 쪽의 보고(`handoff/<ID>-report.md`)의 통과 서술(`PASS`·`문제없음`)은 근거로 삼지 않고, 제공된 검증 산출물(`OUT` 폴더의 `summary.txt`·`output.txt`·`changed.txt`·`test-changes.txt`·`diff.patch`, 수동 증거가 있을 때만 `evidence.json`)과 실제 코드를 직접 대조해 아래 7가지를 점검한다(7번 남긴 위험 누락 여부는 작업자 보고와 원문 결과를 대조):
 1. **실행 여부**: 자동 검증은 `summary.txt`가 `RESULT: PASS`이고 `output.txt`에서 변경 대상 핵심 테스트가 실제로 실행되었는가(캐시 재생·무관한 스모크 테스트만 실행·0건 실행 아님). 수동 조건은 지정된 증거가 확인 방법을 충족하는가(`NONE`은 성공이 아님).
 2. **인수 조건 충족**: `diff.patch`와 증거가 인계의 모든 인수 조건과 예외 기본값을 실제로 구현했는가.
 3. **범위 외 변경·민감정보**: 인계 범위 밖 파일 변경, 하드코딩된 비밀값·토큰, 임시 디버그 코드가 없는가.

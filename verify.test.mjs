@@ -1,5 +1,5 @@
 // Real Git/PowerShell regression tests in one isolated temporary folder; cross-platform (Windows PowerShell / pwsh).
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename, resolve } from 'node:path';
@@ -103,7 +103,9 @@ rmSync(join(P,'acceptance-dirty.txt'));
 fail('실패한 재검증은 이전 수락을 무효화',run('CRIT',{mode:'CheckAccepted'}),'no acceptance');
 critWorker = run('CRIT');
 pass('critical 새 worker 검증',critWorker);
-fail('새 worker 실행 후 옛날 OUT을 가리키는 이전 검토 보고서로는 수락 불가',run('CRIT',{mode:'Accept',reviewed:HEAD,reviewReport:'handoff/sub-crit-review-1-report.md'}),'differs from verified worker run OUT');
+r=run('CRIT',{mode:'Accept',reviewed:HEAD,reviewReport:'handoff/sub-crit-review-1-report.md'});
+pass('새 worker 실행 뒤에도 같은 commit의 이전 PASS 실행을 가리키는 검토 보고로 수락',r);
+check('그 수락은 검토가 읽은 실행(이전 OUT)을 기록',r.field('VERIFIED-RUN')===critOut1,r.out);
 const critOut2 = critWorker.field('OUT');
 writeFileSync(critRep, `판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: ${HEAD}\n검증 경로: ${critOut2}\n`);
 pass('critical -Accept -Rerun 시 workerRun에 검토된 OUT을 보존하고 run에 새 재실행 기록',run('CRIT',{mode:'Accept',rerun:true,reviewed:HEAD,reviewReport:'handoff/sub-crit-review-1-report.md'}));
@@ -428,6 +430,78 @@ fail('직접 구현 작업: 검토 commit·검증 경로 줄이 없는 보고로
 writeFileSync(selfRep,'판정: 진행 가능 | 높음 0 | 중간 1 | 낮음 0\n검토 commit: '+selfHead+'\n검증 경로: '+selfRun.field('OUT')+'\n');
 pass('직접 구현 작업: 맥락 없는 검토 보고(판정·commit·경로 일치)가 있으면 수락',run('SELF',{project:TS,mode:'Accept',reviewReport:selfRep}));
 pass('직접 구현 작업 제출 직전 대조',run('SELF',{project:TS,mode:'CheckAccepted'}));
+// Designer-implemented manual task (verify: -): acceptance needs -Manual, evidence files and the context-free review report.
+handoff('SELFMAN','-','impl: designer',TS); pass('직접 구현 수동 검증 작업 기준 고정',prepare('SELFMAN',{project:TS}));
+r=run('SELFMAN',{project:TS,mode:'Accept',reviewReport:selfRep});
+check('직접 구현 수동 검증 작업: -Manual 없는 -Accept는 NONE으로 끝나고 수락을 기록하지 않음',r.code===3 && /-Accept -Manual/.test(r.out) && !existsSync(join(TS,'handoff','SELFMAN','accepted.json')),r.out);
+mkdirSync(join(TS,'handoff','SELFMAN','evidence'),{recursive:true});
+writeFileSync(join(TS,'handoff','SELFMAN','evidence','checked.txt'),'opened the page, the date shows as 2026-11-13\n');
+fail('직접 구현 수동 검증 작업: 검토 보고 없는 -Accept -Manual 거부',run('SELFMAN',{project:TS,mode:'Accept',manual:true}),'requires -ReviewReport');
+const selfManRep=join(TS,'handoff','sub-selfman-review-1-report.md');
+writeFileSync(selfManRep,'판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: '+selfHead+'\n검증 경로: handoff/SELFMAN/evidence\n');
+pass('직접 구현 수동 검증 작업: -Accept -Manual -ReviewReport(증거·검토 보고 일치)로 수락',run('SELFMAN',{project:TS,mode:'Accept',manual:true,reviewReport:selfManRep}));
+// Parallel-integration fixture (retro 2026-12-13): the base branch moves on after -Prepare, a second verify of the same
+// commit, a side commit verified in between, an evidence file held open, and an empty diff.
+const PI=join(TMP,'pi'); mkdirSync(join(PI,'handoff'),{recursive:true});
+git(['init','-q','-b','main'],PI);
+writeFileSync(join(PI,'.gitignore'),'handoff/\nignored-cache/\n'); writeFileSync(join(PI,'app.txt'),'a\n');
+git(['add','-A'],PI); git(['commit','-q','-m','baseline'],PI);
+const piRead=(id,name)=>readFileSync(join(PI,'handoff',id,'verify',name),'utf8');
+handoff('PI',`node -e "process.exit(require('fs').existsSync('ignored-cache/fail')?1:0)"`,'review: critical',PI);
+pass('기준 이동: 기준 고정',prepare('PI',{project:PI}));
+git(['checkout','-q','-b','task/pi'],PI); writeFileSync(join(PI,'own.txt'),'own\n'); git(['add','-A'],PI); git(['commit','-q','-m','own change'],PI);
+r=run('PI',{project:PI}); pass('기준 이동 전 검증',r); check('기준이 그대로면 BASE-MOVED: no',r.field('BASE-MOVED')==='no',r.out);
+const piOut0=r.field('OUT');
+git(['checkout','-q','main'],PI); writeFileSync(join(PI,'other.txt'),'other task\n'); git(['add','-A'],PI); git(['commit','-q','-m','another task integrated'],PI);
+git(['checkout','-q','task/pi'],PI);
+r=run('PI',{project:PI}); pass('기준만 움직이고 아직 rebase하지 않은 검증',r);
+check('rebase 전: 아직 고정 기준 위라고 알리고 자기 변경만 담음',/^yes; this branch is still on the pinned base/.test(r.field('BASE-MOVED')||'') && piRead('PI','changed.txt').trim()==='A\town.txt',r.out);
+git(['rebase','-q','main'],PI);
+r=run('PI',{project:PI}); pass('새 기준 위로 rebase한 뒤 검증',r);
+check('rebase 뒤: 새 기준부터 비교해 다른 작업의 변경(other.txt)이 산출물에 섞이지 않음',/^yes; this branch contains the new base/.test(r.field('BASE-MOVED')||'') && piRead('PI','changed.txt').trim()==='A\town.txt' && !piRead('PI','diff.patch').includes('other.txt'),r.out+piRead('PI','changed.txt'));
+const piHead=git(['rev-parse','HEAD'],PI), piOut1=r.field('OUT'), piRep=join(PI,'handoff','sub-pi-review-1-report.md');
+writeFileSync(piRep,'판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: '+piHead+'\n검증 경로: '+piOut1+'\n');
+r=run('PI',{project:PI}); pass('검토 뒤 같은 commit을 한 번 더 검증',r);
+check('두 번째 실행은 다른 OUT 폴더',r.field('OUT')!==piOut1,r.out);
+writeFileSync(piRep,'판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: '+piHead+'\n검증 경로: '+piOut0+'\n');
+fail('다른 commit(rebase 전)의 실행을 가리키는 검토 보고로는 수락 불가',run('PI',{project:PI,mode:'Accept',reviewed:piHead,reviewReport:piRep}),'differs from verified worker run OUT');
+writeFileSync(piRep,'판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: '+piHead+'\n검증 경로: '+piOut1+'\n');
+r=run('PI',{project:PI,mode:'Accept',reviewed:piHead,reviewReport:piRep});
+pass('같은 commit의 이전 PASS 실행을 가리키는 검토 보고로 수락',r);
+check('수락 기록은 검토가 읽은 실행을 가리킴',r.field('VERIFIED-RUN')===piOut1,r.out);
+pass('수락 닫기',run('PI',{project:PI,mode:'Cancel'})); pass('다시 기준 고정',prepare('PI',{project:PI,base:'main'}));
+r=run('PI',{project:PI}); pass('새 승인에서 검증',r);
+const piOut2=r.field('OUT');
+writeFileSync(piRep,'판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: '+piHead+'\n검증 경로: '+piOut2+'\n');
+git(['checkout','-q','-b','side/pi'],PI); writeFileSync(join(PI,'side.txt'),'side\n'); git(['add','-A'],PI); git(['commit','-q','-m','side commit'],PI);
+pass('곁가지 commit 검증',run('PI',{project:PI}));
+git(['checkout','-q','task/pi'],PI);
+pass('곁가지 commit의 실행이 더 최근이어도 현재 commit의 PASS로 수락',run('PI',{project:PI,mode:'Accept',reviewed:piHead,reviewReport:piRep}));
+pass('수락 닫기 2',run('PI',{project:PI,mode:'Cancel'})); pass('세 번째 기준 고정',prepare('PI',{project:PI,base:'main'}));
+r=run('PI',{project:PI}); pass('세 번째 승인에서 검증',r);
+writeFileSync(piRep,'판정: 진행 가능 | 높음 0 | 중간 0 | 낮음 0\n검토 commit: '+piHead+'\n검증 경로: '+r.field('OUT')+'\n');
+mkdirSync(join(PI,'ignored-cache'),{recursive:true}); writeFileSync(join(PI,'ignored-cache','fail'),'x');
+fail('같은 commit의 더 최근 실행이 FAIL',run('PI',{project:PI}),'exit 1');
+rmSync(join(PI,'ignored-cache'),{recursive:true,force:true});
+fail('같은 commit의 가장 최근 실행이 FAIL이면 이전 PASS를 가리키는 검토 보고로도 수락 불가',run('PI',{project:PI,mode:'Accept',reviewed:piHead,reviewReport:piRep}),'prior worker PASS');
+// Empty diff: fails before the check command runs (the marker file would exist if the command had run).
+handoff('PIEMPTY',`node -e "require('fs').mkdirSync('ignored-cache',{recursive:true});require('fs').writeFileSync('ignored-cache/ran','x')"`,'',PI);
+prepare('PIEMPTY',{project:PI,base:'HEAD'});
+r=run('PIEMPTY',{project:PI});
+fail('빈 diff는 실패',r,'empty diff');
+check('빈 diff면 검증 명령을 실행하지 않음',!existsSync(join(PI,'ignored-cache','ran')) && r.field('EXIT')==='not run',r.out);
+// Evidence file held open by another process (Windows file locking): the run still completes and reports the file.
+if (process.platform==='win32') {
+  handoff('PILOCK','echo ok','',PI); prepare('PILOCK',{project:PI,base:'main'});
+  mkdirSync(join(PI,'handoff','PILOCK','evidence'),{recursive:true});
+  const lockFile=join(PI,'handoff','PILOCK','evidence','daemon.log'); writeFileSync(lockFile,'log\n');
+  const holder=spawn(PWSH,[...PWSH_BASE,'-Command',`$f=[IO.File]::Open('${lockFile.replace(/'/g,"''")}','Open','ReadWrite','None'); [Console]::Out.WriteLine('LOCKED'); Start-Sleep -Seconds 120; $f.Close()`],{stdio:['ignore','pipe','ignore']});
+  await new Promise((res)=>{ let buf=''; holder.stdout.on('data',(d)=>{ buf+=d; if(buf.includes('LOCKED')) res(); }); holder.on('exit',res); setTimeout(res,20000); });
+  r=run('PILOCK',{project:PI});
+  holder.kill();
+  pass('증거 파일이 다른 프로세스에 잠겨 있어도 검증이 요약까지 끝남',r);
+  check('잠긴 증거 파일을 EVIDENCE 줄에 알림',/unreadable, held open by another process \(daemon\.log\)/.test(r.field('EVIDENCE')||''),r.out);
+}
 handoff('SELFCRIT','echo ok','review: critical\nimpl: designer',TS);
 check('critical 작업은 직접 구현으로 고정할 수 없음(code2)',prepare('SELFCRIT',{project:TS}).code===2);
 handoff('BADIMPL','echo ok','impl: someone',TS);

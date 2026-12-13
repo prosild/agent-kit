@@ -17,7 +17,8 @@ description: "사용자가 세션·대화 기록·캐시·디스크 용량·끝�
 2. 삭제 적용:
    - 전체 적용: 같은 명령에 `-Apply -Groups "agy,claude,codex,files,hc"` 추가(`accepted.json`이 참조하는 최종 검토 보고서와 Git 추적 파일은 자동 보존됨).
    - 일부 제외 시: `-Groups` 없이 `-Apply -Ids "<지울 번호들>"`만 지정.
-3. 보고: 지운 터미널, 대화 수·크기, 임시/로그 파일(`sub-*`, `task-*.log`), `KEEP`·`NOTE`·`FAIL` 사유를 요약 보고한다.
+3. worktree 정리: 지운 작업자 터미널이 `.worktrees/<소문자 id>`에서 돌았고 그 작업이 `SESSION_HANDOFF.md`에서 `done`이면 메인 저장소에서 `git worktree remove .worktrees/<소문자 id>`를 실행한다(터미널이 닫히기 전에는 Windows에서 실패한다).
+4. 보고: 지운 터미널, 대화 수·크기, 임시/로그 파일(`sub-*`, `task-*.log`), 지운 worktree, `KEEP`·`NOTE`·`FAIL` 사유를 요약 보고한다.
 
 ---
 

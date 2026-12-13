@@ -99,7 +99,9 @@ function argvLooksResumed(argv) {
   const uw = unwrapWrapperTokens(argv.map(String), 0);
   const exe = verbOf(uw[0] || '').toLowerCase();
   const rest = uw.slice(1).map((x) => norm(x));
-  if (exe === 'codex' && /^(resume|fork)$/i.test(rest[0] || '')) return true;
+  // Codex resumes with the `resume` / `fork` subcommands (also after an option: `codex --no-daemon resume --last`).
+  // Its `-c` is a config override and `-C` a working root, so the flags below are for Claude and Antigravity only.
+  if (exe === 'codex') return rest.some((t) => /^(resume|fork)$/i.test(t));
   return rest.some((t) => /^(-r|--resume|-c|--continue|--conversation)(?:=|$)/i.test(t));
 }
 function rememberHcTerminalSession(rawEv) {
@@ -776,7 +778,19 @@ function searchArgs(verb, w) {
     }
     if (j >= 0) rest.splice(j, 1);
   }
-  return rest.join(' ');
+  // An exclusion (rg -g '!x', --glob=!x, grep --exclude[-dir]=x, Select-String -Exclude x) leaves files out of the
+  // search: it reads nothing, so its value is not a path being read.
+  const kept = [];
+  const bare = (s) => String(s || '').replace(/^["'`]+/, '');
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i];
+    if (/^(-g|--glob|--iglob)$/i.test(t) && bare(rest[i + 1]).startsWith('!')) { i++; continue; }
+    if (/^(--glob|--iglob)=["'`]*!/i.test(t) || /^-g["'`]*!/.test(t)) continue;
+    if (/^(--exclude|--exclude-dir|-exclude)$/i.test(t)) { i++; continue; }
+    if (/^--exclude(-dir)?=/i.test(t)) continue;
+    kept.push(t);
+  }
+  return kept.join(' ');
 }
 
 const FILE_TOOLS = ['Read', 'Edit', 'Write', 'NotebookEdit', 'Grep', 'Glob', 'apply_patch'];
@@ -970,7 +984,8 @@ function main() {
   if (tool === 'Grep' || tool === 'Glob') {
     if (isSecretPath(inp.path) || isTestCred(inp.path)) block(`비밀 파일 검색 (${inp.path})`);
     const pat = tool === 'Grep' ? inp.glob : inp.pattern;
-    if (looksSecretGlob(pat)) block(`비밀 파일 패턴 검색 (${pat})`);
+    // A negated glob (`!.env*`) leaves files out of the search: it reads nothing.
+    if (!/^\s*!/.test(String(pat || '')) && looksSecretGlob(pat)) block(`비밀 파일 패턴 검색 (${pat})`);
     process.exit(0);
   }
 
