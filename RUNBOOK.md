@@ -55,7 +55,7 @@
 - Google Antigravity: `<agent-kit>/tools/antigravity.md` (`-p --mode accept-edits`, 통합 Gemini 쿼터 풀·`Orchestrator` 배정, `--agent` 4× 회피, Windows 샌드박스 예외)
 
 ## 9. 훅
-- 훅은 실수를 막는 장치이지 보안 경계가 아니다. 실제 강제는 브랜치 보호, 토큰 범위, CLI 네이티브 샌드박스·권한 프로필로 한다. `guard.mjs`는 자기 오류나 시간 초과 때 차단하지 않고 통과시킨다.
+- 훅은 실수를 막는 장치이지 보안 경계가 아니다. 실제 강제는 브랜치 보호, 토큰 범위, CLI 네이티브 샌드박스·권한 프로필로 한다(네이티브 Windows의 Claude Code에는 샌드박스가 없다: `tools/claude.md` 1절). `guard.mjs`는 자기 오류나 시간 초과 때 차단하지 않고 통과시킨다.
 - `guard.mjs`가 막는 것(경로 검사는 같은 명령 안의 `cd`·`Set-Location` 뒤 상대 경로와 `curl -o`·`Invoke-WebRequest -OutFile` 저장 경로까지 따라간다):
   - 비밀 파일 열람·편집(`.env` 계열[`.env.example`·`.env.test`·`.env.ci` 제외], 개인키·인증서·키스토어, SSH 키, 클라우드 ADC, 셸 히스토리, `.pypirc`, `.tfstate`, 인라인 Node/Python/PowerShell/`.NET` 스크립트 및 브라우저·Lazy MCP `call_mcp_tool`·`read_resource`의 `file://`/파일 업로드 포함)
   - 테스트 계정·쿠키(`*test-accounts*.json`·`*cookies.txt`·`*.cookies`·`*storage-state*.json`) 열람·복사·기존 파일 덮어쓰기 및 `curl -v`/`-i`/`--trace` 헤더 평문 덤프
@@ -95,7 +95,7 @@
 ## 14. 도구가 업데이트됐을 때
 `check-tools.ps1`이 `tool-versions.txt`와 설치된 버전을 비교하고 훅 설정 JSON 무결성·은퇴 모델 ID를 함께 점검한다. 사용자가 `"도구 업데이트 반영해"`라고 할 때만 아래 순서로 확인한다:
 1. **해당 도구의 AI 세션이 자기 영역을 직접 조사**: 바뀐 도구의 에이전트 세션(`claude`·`codex`·`agy`)에 맡겨 자신의 `--help`(서브커맨드 `--help` 포함)·체인지로그·내장 공식 문서와 해당 `tools/<도구>.md`·`SKILL.md`·`guard.mjs`를 직접 대조하게 한다(원칙 12).
-2. 키트가 쓰는 옵션·권한·훅 동작과 `tools/<도구>.md`(80줄 예산·기준 버전 포함)를 갱신하고, 도구가 새로 네이티브 지원하는 기능으로 수동 우회를 덜어낼 수 있으면 사용자에게 제안한다(원칙 2). 이어서 `node test.mjs`(6개 스위트 + `tools/*.md` 버전 동기화 검사)를 통과시킨다.
+2. 키트가 쓰는 옵션·권한·훅 동작과 `tools/<도구>.md`(80줄 예산·기준 버전 포함)를 갱신하고, 도구가 새로 네이티브 지원하는 기능으로 수동 우회를 덜어낼 수 있으면 사용자에게 제안한다(원칙 2). 이어서 `node test.mjs`(7개 스위트 + `tools/*.md` 버전 동기화 검사)를 통과시킨다. 기준을 올린 에이전트 도구는 `probes/README.md`의 빈틈 검토 시험(1번 절차)을 그 도구의 헤드리스 검토 명령(`SKILL.md` 4절)으로 한 번 돌려, 보고 파일이 생기고 시험 폴더의 다른 파일이 생기거나 바뀌지 않았는지 확인한다(Git 저장소가 아닌 시험 폴더에서 Codex는 `--skip-git-repo-check`).
 3. 끝나면 로컬 머신 기준만 갱신할 때는 `check-tools.ps1 -Accept`(Git 제외 파일 `tool-versions.local.txt` 기록)를 실행하고, 키트 배포판 기준 버전을 올릴 때는 `tool-versions.txt`와 해당 `tools/<도구>.md`의 기준 버전을 함께 수정해 커밋한다.
 
 ## 15. 작업별 맞춤 제약·검증과 반복 실패 시 수정

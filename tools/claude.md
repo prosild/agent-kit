@@ -11,6 +11,7 @@
   `claude --model <모델> --permission-mode auto --allowedTools "Bash(git *),Bash(powershell *verify.ps1*),Bash(pwsh *verify.ps1*)" [--add-dir "<프로젝트 폴더>"] '--' "Read <프로젝트 폴더>/handoff/<ID>.md and follow it."` `[실측 2026-11-14]`
   - 병렬 작업은 `.worktrees/<소문자 id>`를 먼저 만든다. 네이티브 `-w/--worktree`는 브랜치명을 지정할 수 없고 `.claude/worktrees/` 경로를 써서 키트 검증 경로와 어긋나므로 쓰지 않는다 `[help]`.
   - 폴더 신뢰 확인은 저장소마다 처음 한 번 뜨며 worktree는 메인 폴더 신뢰를 따른다(상위 AI 대리 클릭 금지).
+  - 네이티브 Windows에는 Claude Code 샌드박스가 없다(macOS·Linux·WSL2만 지원). 작업자의 셸 명령은 `auto` 모드 분류기와 `guard.mjs`만 거치며 둘 다 격리 경계가 아니다 `[공식 문서 sandboxing·permission-modes, 2026-12-13]`. 이 키트의 작업자 명령 가운데 샌드박스 안에서 도는 것은 Antigravity(`--sandbox`)와 Codex다. Linux·WSL2에서 Claude 샌드박스를 켜는 설정은 확인하지 않았다.
 - **비대화형 검토·조사 (`SKILL.md` 4절)**:
   - 비터미널 파이프에서 표준 입력이 열려 있으면 약 3초 대기 경고가 뜨므로 PowerShell은 `$null | claude -p ...`, POSIX는 `claude -p ... < /dev/null`로 닫는다 `[실측 2026-12-01]`.
   - `-p`는 폴더 신뢰 확인을 건너뛰며, 문법이 깨진 설정 파일을 경고 없이 무시하므로 `check-tools.ps1`로 JSON 유효성을 점검한다 `[help]`.

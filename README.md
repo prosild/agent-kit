@@ -68,6 +68,7 @@
   - **한도 소진 / 모델 교체**: `AGENTS.md` 역할 배정 표의 모델만 바꾸고 새 세션에서 `"SPEC.md와 SESSION_HANDOFF.md를 읽고 이어서 진행하자"`로 재개한다.
   - **호출 폭주·무한 루프 차단(`guard.mjs`)**: `hc run`·`hc send`·`hc keys` 반복 상한에 걸리면 원인과 대상 터미널 화면(`hc read`)을 확인한 뒤 재개한다(이력은 Windows `%LOCALAPPDATA%/agent-kit/hc-rate.json`, Linux `~/.cache/agent-kit/hc-rate.json`에 최근 60분만 보관).
   - **권한 확대 승인 창 / 훅 차단**: 설계자가 알린 대상 터미널에서 사용자가 직접 승인·거부하거나 원인을 해결한 뒤 이어서 진행하라고 알린다.
+- **검토·조사 세션이 지금 무엇을 하는지 볼 때**: 검토·조사는 헤드리스로 돌아 Herdr 패널에 보이지 않는다. 아무 터미널에서 `powershell -NoProfile -ExecutionPolicy Bypass -File <agent-kit>/status.ps1`(Linux `pwsh -NoProfile -File <agent-kit>/status.ps1`)을 실행하면 실행 중인 세션마다 명령, 맡은 일, 경과 시간, 움직임 여부를 보여 준다. 프로젝트 폴더에서 실행하면 최근 24시간 안에 끝난 보고서의 판정 줄도 함께 나온다.
 
 ## 구성
 | 위치 | 내용 | 읽는 쪽 |
@@ -89,6 +90,7 @@
 | `install.ps1` | 스킬 3종 연결, `guard.mjs` 훅 병합 등록, Codex 헤드리스 검토 프로필 복사(`-Tools <claude,codex,agy>`로 도구 선택, `-Uninstall` 지원) | 사용자 (최초 1회, 검토 프로필이 바뀌면 다시) |
 | `init.ps1`, `git-exclude.txt` | 템플릿 복사(경로 갱신 포함), Git 제외(`-TrackSpec` 선택 가능)와 `pre-push` 설치 | 설계자·작업자가 실행 |
 | `verify.ps1` | 인계 기준 고정(`-Prepare`), 검증 실행, 경량 수락(`-Accept` / `-Accept -Manual`), 제출 대조(`-CheckAccepted`), 접은 작업 닫기(`-Cancel`) | 작업자·설계자가 실행 |
+| `status.ps1` | 실행 중인 헤드리스 검토·조사 세션의 명령·맡은 일·경과 시간·움직임 여부 조회(읽기 전용) | 사용자 |
 | `check-tools.ps1`, `tool-versions.txt` | 에이전트 도구 버전 변경 및 훅 무결성 점검. 반영 절차는 RUNBOOK 14절 | `init.ps1`이 실행 |
 | `hooks/guard.mjs`, `hooks/pre-push` | 실수 방지 훅(비밀 파일, 보호 브랜치·미수락 push, 우회 플래그, 역할 경계, 폭주 방지) | 도구가 실행 |
 | `probes/` | 모델·도구 교체 및 지침 변경 전/후 행동 대조용 시험 재료와 결과 표 | 키트 유지보수 세션 |
@@ -109,5 +111,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $s -Distro Ubuntu         # 
 
 ## 고칠 때
 - **배치 위치와 중복 먼저 확인(원칙 1·3)**: 새 규칙은 먼저 필요할 때만 읽는 곳(`RUNBOOK.md`·`skills/`·스크립트·훅)에 둘 수 있는지 본다. 항상 읽는 지침(`templates/AGENTS.md`·역할 파일)에 넣어야 할 때는 중복·낡은 문장을 함께 덜어낸다.
-- **회귀 테스트 + 행동 대조**: 훅·`install.ps1`·`init.ps1`·`verify.ps1`·`cleanup.ps1`·`update-tools.ps1`을 고치면 `node test.mjs`(회귀 테스트 6종 일괄 실행)를 돌린다. 역할 지침의 핵심 절차를 고치면 `probes/README.md`의 변경 전/후 행동 대조로 회귀를 확인한다.
+- **회귀 테스트 + 행동 대조**: 훅·`install.ps1`·`init.ps1`·`verify.ps1`·`cleanup.ps1`·`update-tools.ps1`·`status.ps1`을 고치면 `node test.mjs`(회귀 테스트 7종 일괄 실행)를 돌린다. 역할 지침의 핵심 절차를 고치면 `probes/README.md`의 변경 전/후 행동 대조로 회귀를 확인한다.
 - **경험 환류와 병합**: 프로젝트 회고(`handoff/retro.md`)에서 채택한 `[범용 / Invariant]` 교훈을 반영하면 `EXPERIENCE.md` 표에 패턴·검증 테스트를 남기고, 템플릿 변경은 기존 프로젝트에 RUNBOOK 11절(병합)로 반영한다.

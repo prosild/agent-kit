@@ -7,7 +7,7 @@
 - **대화형 설계자·작업자 (`worker.md`)**:
   - `hc run`으로 띄울 때는 반드시 `codex --no-daemon [-m <모델>] "Read <프로젝트 폴더>/handoff/<ID>.md and follow it."` 형식을 쓴다 `[help: codex --help]`. `--no-daemon`이 없으면 실행 중인 공유 데몬에 붙어 `hc` 자식 프로세스 추적이 끊기므로 `guard.mjs`가 누락 호출을 차단한다.
   - 병렬 작업은 `.worktrees/<소문자 id>`와 브랜치를 먼저 만든 뒤 `hc run --cwd`로 진입한다(Codex 자체의 작업 루트 옵션은 `-C`·`--cd`다)(네이티브 `--worktree`는 관리형 별도 경로를 쓰므로 키트의 `-Project`·`-Repo` 검증 경로와 섞지 않는다).
-  - 샌드박스 `-s`(`read-only`·`workspace-write`·`danger-full-access`)와 승인 정책 `-a`(`on-request`·`never`, 최상위 명령에만 있고 `exec`에는 없다) 중 `-s danger-full-access`·`-a never`는 `guard.mjs`가 차단한다 `[help: codex --help]`. 0.177.3 도움말에 보이지 않는 옛 별칭 `--yolo`도 계속 차단한다. `--approve-for-me`(승인 요청을 자동 심사로 넘긴다. 대화형은 첫 대화에만, `codex agents`에서는 세션 내내 적용)는 사용자 직접 승인 원칙(`PRINCIPLES.md` 5)상 작업자 실행 예시에서 쓰지 않는다.
+  - 샌드박스 `-s`(`read-only`·`workspace-write`·`danger-full-access`)와 승인 정책 `-a`(`on-request`·`never`, 최상위 명령에만 있고 `exec`에는 없다) 중 `-s danger-full-access`·`-a never`는 `guard.mjs`가 차단한다 `[help: codex --help]`. 0.177.3 도움말에 보이지 않는 옛 별칭 `--yolo`도 계속 차단한다. `--approve-for-me`(승인 요청을 자동 심사로 넘긴다. 대화형은 첫 대화에만, `codex agents`에서는 세션 내내 적용)는 작업자 세션에만 쓸 수 있고(`PRINCIPLES.md` 5), 작업자 실행 예시(`worker.md`)에는 넣지 않았다(켠 상태로 작업자 시험을 한 기록이 없다).
 - **비대화형 검토·조사 (`codex exec`, `SKILL.md` 4절)**:
   - `handoff/<stem>/` 폴더를 먼저 만들고 보고 경로를 `handoff/<stem>/<stem>-report.md`로 둔다 `[실측 2026-11-25]`.
   - 비터미널 파이프에서 stdin 대기로 멈추지 않게 PowerShell은 `$null | codex exec ...`, POSIX는 `codex exec ... < /dev/null`로 표준 입력을 닫는다.
