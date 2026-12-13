@@ -6,6 +6,7 @@
 ## 1. 실행 모드·권한(`settings.json`)·샌드박스 규칙
 - **단발성 헤드리스 검토·읽기 조사 (`agy -p`, `SKILL.md` 4절)**:
   - `--mode plan`은 내부적으로 `/plan` 슬래시 명령을 확장해 계획 아티팩트(`brain/<uuid>`) 작성·승인 대기를 주입하며 `--disable-slash-commands`와 함께 쓰면 무효화 경고가 난다 `[실측 2026-12-01]`. 따라서 단발성 `-p` 하위 세션은 **`--mode accept-edits --sandbox --disable-slash-commands --settings <파일> --log-file <로그>`** 조합으로 실행한다(`-p` 바로 뒤 인자가 프롬프트이며, 파이프 환경에서는 `$null | agy ...` / `< /dev/null`로 stdin을 닫는다).
+  - `hc run` 터미널에 띄울 때는 `--output-format stream-json`을 더한다: 기본 `text`는 끝날 때까지 화면이 비어 있고, `stream-json`은 단계마다 `step_update`(도구 이름·경로·`ACTIVE`/`DONE`)를 한 줄씩 내보낸 뒤 `result`로 끝난다 `[실측 2026-12-13]`.
   - `handoff/<stem>/settings.json` (UTF-8, BOM 없음; 전역 `read_file(*)` 금지, `write_file(<경로>)` 하나가 `write_file`·`edit_file`을 모두 포괄하며 `edit_file(...)` 권한 문자열은 미지원 경고가 남):
     `{"permissions":{"allow":["read_file(<프로젝트 폴더>)","read_file(<agent-kit>/templates/agent-roles)","write_file(<프로젝트 폴더>/handoff/<stem>-report.md)"],"deny":["command(*)","mcp(*)","read_url(*)","execute_url(*)"]}}` `[실측 2026-12-01]`
 - **대화형 브라우저 조사 (`hc run` + `agy --mode plan --sandbox -i`) 및 작업자 (`agy --mode auto --sandbox -i`)**:

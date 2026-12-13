@@ -41,7 +41,7 @@ description: "설계자나 작업자가 다른 세션에 일을 맡길 때 쓴�
 - 작업 파일에는 경로와 사실만 주고 검토 질문, 통과 서술(`PASS`·`문제없음`), 기대 판정을 쓰지 않는다.
 
 ## 4. 실행 명령 (단발성 헤드리스 기본)
-단발성 검토와 읽기 조사는 대화형 터미널 폴링(`hc`) 없이 **비대화형(헤드리스) 명령**으로 직접 실행해 보고 파일을 바로 받는다(`CrossAgentMode=manual` 저장소에서도 사용자가 검토 터미널을 수동 실행할 필요가 없다). 하위 세션 보호 규칙이 정확히 작동하도록 환경변수 `AGENTKIT_ROLE=<stem>`을 반드시 함께 지정하고, 비터미널 파이프에서 표준 입력 대기로 멈추지 않게 PowerShell은 `$null |`, POSIX(`sh`·`bash`)는 `< /dev/null`로 표준 입력을 닫는다(도구별 세부 옵션·모델·쿼터 제약은 `<agent-kit>/tools/{claude,codex,antigravity}.md` 참고). 아래 명령의 앞머리(`$env:이름='값'; `)는 PowerShell 형식이며 `sh`·`bash`에서는 `이름=값 `으로 바꿔 명령 앞에 붙인다.
+단발성 검토와 읽기 조사는 **비대화형(헤드리스) 명령**으로 실행해 끝날 때까지 기다리고 보고 파일을 바로 받는다(`CrossAgentMode=manual` 저장소에서도 사용자가 검토 터미널을 수동 실행할 필요가 없다). Herdr 터미널 안에서 일하는 세션(환경변수 `HC_TERMINAL_ID`가 있다)은 Antigravity·Codex 명령을 아래 "화면에 보이게 실행" 형식으로 띄워 사용자가 그 세션을 Herdr에서 볼 수 있게 하고, 그 밖에는 아래 명령을 그대로 직접 실행한다. 하위 세션 보호 규칙이 정확히 작동하도록 환경변수 `AGENTKIT_ROLE=<stem>`을 반드시 함께 지정하고, 비터미널 파이프에서 표준 입력 대기로 멈추지 않게 PowerShell은 `$null |`, POSIX(`sh`·`bash`)는 `< /dev/null`로 표준 입력을 닫는다(도구별 세부 옵션·모델·쿼터 제약은 `<agent-kit>/tools/{claude,codex,antigravity}.md` 참고). 아래 명령의 앞머리(`$env:이름='값'; `)는 PowerShell 형식이며 `sh`·`bash`에서는 `이름=값 `으로 바꿔 명령 앞에 붙인다.
 
 - **검토 · Claude (헤드리스)**: 프로젝트 폴더에서 실행한다.
   `$env:AGENTKIT_ROLE='<stem>'; $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY='1'; $null | claude -p --model <모델> --permission-mode dontAsk --permission-prompts none --strict-mcp-config --no-session-persistence --tools "Read,Glob,Grep,Write,Edit" --allowedTools "Edit(handoff/<stem>-report.md),Edit(*handoff/<stem>-report.md)" '--' "Read handoff/<stem>.md and follow it."`
@@ -60,11 +60,17 @@ description: "설계자나 작업자가 다른 세션에 일을 맡길 때 쓴�
   - PowerShell: `$env:AGENTKIT_ROLE='<stem>'; $null | codex exec --ephemeral [-m <모델>] -p agentkit-review -C "<프로젝트 폴더>/handoff/<stem>" "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`
   - `sh`·`bash`: `AGENTKIT_ROLE=<stem> codex exec --ephemeral [-m <모델>] -p agentkit-review -C "<프로젝트 폴더>/handoff/<stem>" "Read <프로젝트 폴더>/handoff/<stem>.md and follow it." < /dev/null`
   - 프로필 파일(`~/.codex/agentkit-review.config.toml`, `install.ps1 -Tools codex`가 설치)이 없어도 Codex는 오류 없이 기본 권한으로 시작한다. `TOOLS:` 줄에 `codex review profile is missing`이나 `differs`가 보이면 실행하지 말고 사용자에게 `install.ps1 -Tools codex` 실행을 요청한다.
+- **화면에 보이게 실행 (Herdr 터미널 안, Antigravity·Codex)**:
+  위 명령에서 앞머리(`$env:…;`, `$null |`)와 `< /dev/null`을 떼고 `hc run`(`--bg` 없이)으로 감싼다. 검토가 `<stem>` 이름의 터미널로 떠서 사용자가 실행 중인 화면을 볼 수 있고, 호출은 그 명령이 끝날 때까지 기다린다(하위 세션 범위는 터미널 이름과 시작 문장으로 정해진다).
+  - Antigravity(`--output-format stream-json`이 단계별 진행을 화면에 내보낸다): `hc run --name <stem> --cwd "<프로젝트 폴더>" --timeout 900 '--' agy --model <모델> --mode accept-edits --sandbox --disable-slash-commands --output-format stream-json --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" --log-file "<프로젝트 폴더>/handoff/<stem>.log" -p "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`
+  - Codex(`hc run` 안에서는 `--no-daemon`을 `exec` 앞에 둔다): `hc run --name <stem> --cwd "<프로젝트 폴더>" --timeout 900 '--' codex --no-daemon exec --ephemeral [-m <모델>] -p agentkit-review -C "<프로젝트 폴더>/handoff/<stem>" "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`
+  - 진행 기록 전체가 호출 결과로 돌아오므로 출력은 버린다(PowerShell은 명령 끝에 `| Out-Null`, `sh`·`bash`는 `> /dev/null`). 종료 코드 `0`이면 `hc rm <stem>`으로 터미널을 닫고 보고 파일을 읽는다. `124`는 아직 실행 중이라는 뜻이므로 `hc wait <stem> --timeout 900`으로 더 기다린다. 그 밖의 코드면 터미널을 닫지 않고 `hc read <stem>`으로 오류를 확인한다.
+  - Claude 검토는 `hc run`으로 환경변수(`CLAUDE_CODE_DISABLE_AUTO_MEMORY`)를 넘길 수 없어 직접 실행한다.
 - **브라우저 대화형 조사 · Antigravity (`hc run` 전용)**:
   외부 웹 브라우저 조작·캡처가 꼭 필요할 때만 `handoff/<stem>/settings.json`(프로젝트·`<stem>` 폴더 읽기/쓰기 및 필요한 브라우저 MCP만 명시 허용)을 준비하고 `hc run --bg --name <stem> --cwd <프로젝트 폴더> '--' agy --model <모델> --mode plan --sandbox --settings "<프로젝트 폴더>/handoff/<stem>/settings.json" --log-file "<프로젝트 폴더>/handoff/<stem>.log" -i "Read <프로젝트 폴더>/handoff/<stem>.md and follow it."`로 실행한다(`--name`과 시작 문장으로 하위 세션 범위가 자동 고정되므로 `hc run`에 없는 `--env`나 `env` 래퍼는 쓰지 않는다; `manual` 모드면 사용자에게 실행 요청).
 
 ## 5. 결과 확인과 사후 처리
-- 헤드리스 실행이 종료되면 지정한 보고 파일 생성 여부와 `git status`(범위 밖 변경 유무)를 확인한다. 보고 파일이 비어 있거나 누락됐으면 출력 오류(한도·인증·정책 거부)를 확인해 한도/인증 오류면 재시도하지 않고 보고한다.
+- 헤드리스 실행이 종료되면 지정한 보고 파일 생성 여부와 `git status`(범위 밖 변경 유무)를 확인한다. 보고 파일이 비어 있거나 누락됐으면 출력 오류(한도·인증·정책 거부. `hc run`으로 띄웠으면 `hc read <stem>`)를 확인해 한도/인증 오류면 재시도하지 않고 보고한다.
 - 브라우저 대화형 조사(`hc run`)만 `hc wait <stem> --timeout 600`으로 기다리고, 끝나면 즉시 `hc kill <stem>` · `hc rm <stem>`으로 터미널을 닫는다. **권한 승인 창(`blocked`)이 뜨면 상위 AI가 화면을 읽어 `hc keys enter`를 대신 누르지 않고**, 사전 `settings.json` 범위를 벗어난 요청이므로 거부하거나 사용자에게 알린다.
 - **지적 대조**: 검토 지적은 실제 파일과 대조해 `수용` / `반박` / `절충`으로 나눈다. 수용한 `높음`은 수정 후 새 번호(`<n+1>`)로 1회 재검토한다. 미해결·반박한 `높음`과 절충은 설계자가 판정하고, 설계자도 판정 못한 `높음`과 사용자 결정 사안만 사용자에게 올린다.
 

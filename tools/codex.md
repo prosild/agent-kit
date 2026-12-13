@@ -15,6 +15,7 @@
   - `:project_roots`는 Git 루트가 아니라 `-C`로 준 작업 루트다. Git 저장소 안에서 `-C handoff/<stem>`으로 실행하면 그 폴더 안 쓰기만 되고 `handoff/` 바로 아래와 저장소 루트 쓰기는 거부되며, 저장소 루트의 `AGENTS.md`와 `guard.mjs` 훅은 그대로 적용된다 `[실측 2026-12-13: codex sandbox, codex exec]`. 경로 키는 절대경로·`~/`·`:`로 시작해야 해서 `.`은 오류가 나고 `:cwd`는 쓰기를 열지 못한다.
   - 프로필 파일이 없어도 Codex는 오류 없이 기본 권한으로 시작한다 `[실측 2026-12-13]`. `check-tools.ps1`이 누락·불일치를 `[hooks: WARN …]`으로 알린다.
   - 0.177.3 도움말이 `-c/--config`를 Deprecated로 표시해(제거 시점은 적지 않음) 2026-12-13에 `-c` 인자 네 개를 이 프로필로 옮겼다 `[help: codex exec --help]`.
+  - `hc run` 터미널에 띄울 때는 `codex --no-daemon exec …`으로 쓴다(`guard.mjs`가 `hc run`의 codex에 `--no-daemon`을 요구한다). `exec` 앞의 `--no-daemon`은 받아들여지고 프로필도 똑같이 적용된다(머리말 `sandbox: workspace-write [workdir]`, 프로필 없이는 `read-only`). 화면에는 단계별 실행 내용이 그대로 나온다 `[실측 2026-12-13]`.
   - Git 저장소가 아닌 폴더에서는 `codex exec`가 실행을 거부하므로 `--skip-git-repo-check`를 추가한다 `[실측]`.
   - `--ephemeral`로 일회성 검토 세션이 로컬 세션 목록을 오염시키지 않게 한다(코드 변경 전용 리뷰 명령인 `codex review`와 달리 스펙 빈틈·근거 대조·지정 파일 작성은 `codex exec`를 쓴다) `[help: codex exec --help]`.
 

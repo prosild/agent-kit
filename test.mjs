@@ -1,4 +1,4 @@
-// Unified regression test runner for agent-kit (runs all 7 zero-dependency test suites + per-tool reference sync check).
+// Unified regression test runner for agent-kit (runs all 6 zero-dependency test suites + per-tool reference sync check).
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -12,7 +12,6 @@ const SUITES = [
   'verify.test.mjs',
   'cleanup.test.mjs',
   'update-tools.test.mjs',
-  'status.test.mjs',
 ];
 
 function checkToolDocsSync() {

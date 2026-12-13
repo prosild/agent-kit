@@ -1097,7 +1097,8 @@ function main() {
           : modeEq ? norm(modeEq).slice(7).toLowerCase() : '';
         if (modeValue === 'auto' && !agyWorker) block('agy --mode auto는 작업자(task-<id>) 실행에만 쓴다');
         const isDirectAgyLaunch = !hcRun && agyArgs.some((o) => /^(?:-i|-p|--prompt(?:-interactive)?|--print)(?:=|$)/i.test(norm(o)));
-        const isPrintAgyLaunch = !hcRun && agyArgs.some((o) => /^(?:-p|--print|--prompt)(?:=|$)/i.test(norm(o)))
+        // Print mode (`-p`) is non-interactive whether it runs directly or inside an `hc run` terminal the user can watch.
+        const isPrintAgyLaunch = agyArgs.some((o) => /^(?:-p|--print|--prompt)(?:=|$)/i.test(norm(o)))
           && !agyArgs.some((o) => /^(?:-i|--prompt-interactive)(?:=|$)/i.test(norm(o)));
         const hasSandbox = agyArgs.some((o) => /^--sandbox$/i.test(norm(o)));
         const hasSettings = agyArgs.some((o, idx) => /^--settings=.+/i.test(norm(o))
