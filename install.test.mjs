@@ -90,6 +90,17 @@ try {
   assert.equal(codexHooks.hooks.PreToolUse.length, 1);
   assert.ok(codexHooks.hooks.PreToolUse[0].hooks[0].command.endsWith('/hooks/guard.mjs'));
 
+  // Codex headless review profile: copied next to hooks.json, same content as the kit copy
+  const lf = (s) => s.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  const kitProfile = lf(fs.readFileSync(path.join(__dirname, 'tools', 'agentkit-review.config.toml'), 'utf8'));
+  const codexProfile = path.join(codexDir, 'agentkit-review.config.toml');
+  assert.ok(fs.existsSync(codexProfile), 'install must copy the Codex review profile');
+  assert.equal(lf(fs.readFileSync(codexProfile, 'utf8')), kitProfile);
+  assert.match(kitProfile, /^default_permissions = "cell_review"$/m);
+  assert.match(kitProfile, /^web_search = "disabled"$/m);
+  assert.match(kitProfile, /^\[permissions\.cell_review\.filesystem\.":project_roots"\]\n"\." = "write"$/m, 'write scope is the working root only');
+  assert.match(kitProfile, /^\[permissions\.cell_review\.network\]\nenabled = false$/m);
+
   const agyHooks = JSON.parse(fs.readFileSync(path.join(agyConfigDir, 'hooks.json'), 'utf8'));
   assert.ok(agyHooks['other-plugin'], 'Should preserve other-plugin in AGY hooks.json');
   assert.ok(agyHooks['agent-kit-guard'].PreToolUse[0].hooks[0].command.endsWith('/hooks/guard.mjs'));
@@ -100,10 +111,14 @@ try {
   assert.ok(!chk.stdout.includes('[hooks: WARN'), `Expected no hook warnings, got: ${chk.stdout}`);
 
   // 6. Verify idempotency
+  fs.writeFileSync(codexProfile, 'default_permissions = "edited"\n', 'utf8');
+  const chkEdited = runPs1(checkToolsPs1, [], { USERPROFILE: tmpHome, HOME: tmpHome, AGENTKIT_HOME: tmpHome });
+  assert.match(chkEdited.stdout, /codex review profile differs from the kit copy/, `edited profile must be reported: ${chkEdited.stdout}`);
   const res2 = runPs1(installPs1, ['-HomeDir', tmpHome]);
   assert.equal(res2.status, 0);
   const agySkillsAfter = JSON.parse(fs.readFileSync(path.join(agyConfigDir, 'skills.json'), 'utf8'));
   assert.equal(agySkillsAfter.entries.length, 2);
+  assert.equal(lf(fs.readFileSync(codexProfile, 'utf8')), kitProfile, 'reinstall restores an edited Codex review profile');
 
   // 7. Verify -Uninstall removes only agent-kit links, skills.json entry, and guard hooks while preserving user settings
   const resUn = runPs1(installPs1, ['-HomeDir', tmpHome, '-Uninstall']);
@@ -128,6 +143,7 @@ try {
   const agyUn = JSON.parse(fs.readFileSync(path.join(agyConfigDir, 'hooks.json'), 'utf8'));
   assert.ok(agyUn['other-plugin']);
   assert.equal(agyUn['agent-kit-guard'], undefined);
+  assert.ok(!fs.existsSync(codexProfile), 'uninstall removes the Codex review profile');
 
   // 8. -Tools limits the run: with Claude Code installed as a plugin, only Codex and Antigravity are linked here
   const partHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agentkit-install-part-'));
@@ -139,6 +155,11 @@ try {
     assert.ok(!fs.existsSync(path.join(partHome, '.claude', 'skills')), '-Tools codex,agy must not link Claude skills');
     assert.ok(fs.existsSync(path.join(partHome, '.agents', 'skills', 'agent-delegate', 'SKILL.md')));
     assert.ok(JSON.parse(fs.readFileSync(path.join(partHome, '.codex', 'hooks.json'), 'utf8')).hooks.PreToolUse.length === 1);
+    assert.ok(fs.existsSync(path.join(partHome, '.codex', 'agentkit-review.config.toml')), '-Tools codex installs the review profile');
+    // The profile is gone but the guard is still registered: check-tools reports it (Codex itself would start without an error)
+    fs.rmSync(path.join(partHome, '.codex', 'agentkit-review.config.toml'));
+    const chkMissing = runPs1(checkToolsPs1, [], { USERPROFILE: partHome, HOME: partHome, AGENTKIT_HOME: partHome });
+    assert.match(chkMissing.stdout, /codex review profile is missing/, `missing profile must be reported: ${chkMissing.stdout}`);
     assert.ok(JSON.parse(fs.readFileSync(path.join(partHome, '.gemini', 'config', 'hooks.json'), 'utf8'))['agent-kit-guard']);
     const resBad = runPs1(installPs1, ['-HomeDir', partHome, '-Tools', 'claude,cursor']);
     assert.notEqual(resBad.status, 0, 'unknown tool name must fail');

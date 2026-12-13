@@ -235,6 +235,24 @@ if (tools.has('codex') && (!uninstall || fs.existsSync(codexPath))) {
   updatedHooks++;
 }
 
+// 2b. Codex: ~/.codex/agentkit-review.config.toml — the permission profile `codex exec -p agentkit-review` layers on the
+// user config for headless review/research sessions. Copied (Codex reads profiles only from its home), so a kit update
+// needs install.ps1 again; check-tools.ps1 warns when the copy is missing or differs.
+const codexProfilePath = path.join(homeDir, '.codex', 'agentkit-review.config.toml');
+if (tools.has('codex')) {
+  if (uninstall) {
+    if (fs.existsSync(codexProfilePath)) fs.unlinkSync(codexProfilePath);
+  } else {
+    const lf = (s) => s.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+    const src = lf(fs.readFileSync(path.join(kitRootSlash, 'tools', 'agentkit-review.config.toml'), 'utf8'));
+    const cur = fs.existsSync(codexProfilePath) ? lf(fs.readFileSync(codexProfilePath, 'utf8')) : null;
+    if (cur !== src) {
+      fs.mkdirSync(path.dirname(codexProfilePath), { recursive: true });
+      fs.writeFileSync(codexProfilePath, src, 'utf8');
+    }
+  }
+}
+
 // 3. Antigravity: ~/.gemini/config/hooks.json & ~/.gemini/config/skills.json
 const agyPath = path.join(homeDir, '.gemini', 'config', 'hooks.json');
 if (tools.has('agy') && (!uninstall || fs.existsSync(agyPath))) {

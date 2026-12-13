@@ -16,7 +16,7 @@
   - **캐시·0건 테스트 차단**: 바뀌지 않은 일을 건너뛰거나 테스트가 실행되지 않은 출력(Gradle `UP-TO-DATE`·`FROM-CACHE`·`SKIPPED`·`NO-SOURCE` 및 실행 태스크 0개 요약, Go 전체 `(cached)` 또는 전체 `[no test files]`, Cargo 전체 `running 0 tests`[단 다른 타겟에서 1개 이상 실행됐으면 통과], Node `# tests 0`/`# pass 0`, Maven `Tests run: 0,`, `.NET` `Total tests: 0`, Pytest 전원 skipped, Vitest 전원 skipped·todo, Turborepo `FULL TURBO`, Nx 전체 캐시 적중[`Cache: N/N hit` 또는 `N out of N tasks`. 일부만 캐시면 통과])은 실행 근거가 아니라 실패다. 출력 문구로 판정하므로 목록 밖 도구는 그대로 통과한다. 실제 도구 출력으로 맞춘 것은 Gradle·Vitest·Nx·Turborepo이고, Node·Maven·`.NET`·Pytest 문구는 실제 출력으로 확인하지 못했다(Node 24는 테스트가 없는 파일을 통과 1건으로 세어 `tests 0`이 나오지 않는다).
   - 검증 전후 미커밋·미추적 소스/skip-worktree 숨긴 변경·Git 오류·검사 중 HEAD/추적 파일 변경은 실패다(`sparse-checkout`의 정상 `S` 표시는 허용). Git direct/local 통합은 `--ff-only`, 추가 commit이 필요하면 검증·수락을 다시 한다.
   - **`-TrackSpec` 저장소**: 프로젝트 루트의 설계자 소유 지침 파일(`AGENTS.md`·`CLAUDE.md`·`SPEC.md`·`SESSION_HANDOFF.md`·`agent-roles/`)은 미커밋 상태여도 위 더티 검사에서 제외하고 개수만 `SPEC-PENDING`으로 알린다. 이 파일들을 누가 언제 커밋할지는 착수 확인에서 정해 `SPEC.md` '제약'에 적는다. `direct`에서는 기준 브랜치의 지침 커밋이 다음 수락 커밋에 실려 push되거나, 열린 작업이 없을 때 따로 push된다.
-- 훅: `hooks/guard.mjs`. Claude는 플러그인(`claude plugin install agent-kit@agent-kit`, 등록 파일 `hooks/hooks.json`)이나 `install.ps1`(`~/.claude/settings.json` PreToolUse `matcher: ".*"`) 중 하나로, Codex(`~/.codex/hooks.json`)와 Antigravity(`~/.gemini/config/hooks.json`)는 `install.ps1 -Tools codex,agy`로 등록한다. 한 도구에 두 방법을 함께 쓰지 않는다. `hooks/pre-push`는 `init.ps1`이 `.git/hooks/pre-push`로 설치한다. 9절.
+- 훅: `hooks/guard.mjs`. Claude는 플러그인(`claude plugin install agent-kit@agent-kit`, 등록 파일 `hooks/hooks.json`)이나 `install.ps1`(`~/.claude/settings.json` PreToolUse `matcher: ".*"`) 중 하나로, Codex(`~/.codex/hooks.json`, 헤드리스 검토 프로필 `~/.codex/agentkit-review.config.toml`)와 Antigravity(`~/.gemini/config/hooks.json`)는 `install.ps1 -Tools codex,agy`로 등록한다. 한 도구에 두 방법을 함께 쓰지 않는다. `hooks/pre-push`는 `init.ps1`이 `.git/hooks/pre-push`로 설치한다. 9절.
 - 스킬 원본: `<agent-kit>/skills/`. Claude 플러그인은 이 폴더를 제자리에서 읽는다(스킬 이름 `agent-kit:<이름>`). `install.ps1`은 Claude(`~/.claude/skills/<이름>`)·Codex(`~/.agents/skills/<이름>`)를 정션(Windows `mklink /J`) 또는 심볼릭 링크(Linux `ln -sfn`)로 연결하고, Antigravity는 `~/.gemini/config/skills.json`의 `entries`에 `<agent-kit>/skills`를 네이티브로 등록한다. Windows 정션은 `cmd /c rmdir <정션 경로>`로만 지운다.
 - 회귀 테스트 일괄 실행: `node test.mjs` (개별 실행: `node hooks/guard.test.mjs`, `node hooks/pre-push.test.mjs`, `node install.test.mjs`, `node verify.test.mjs`, `node cleanup.test.mjs`, `node update-tools.test.mjs`).
 
@@ -51,7 +51,7 @@
 ## 7. 도구별 전용 명세 및 핵심 제약 (`tools/*.md`)
 도구마다 다른 CLI 플래그·권한 문법·모델/쿼터 정책·세션 저장 구조는 각각 전용 레퍼런스에서 단일 진실 공급원(SSOT)으로 관리하며, 작업 시 **배정된 대상 도구의 문서만** 필요할 때 읽는다:
 - Claude Code: `<agent-kit>/tools/claude.md` (`--allowedTools`, `CLAUDE.md`의 `@AGENTS.md` 가림 우회, 플러그인 vs `settings.json`)
-- OpenAI Codex: `<agent-kit>/tools/codex.md` (`hc run` 시 `--no-daemon`, `cell_review` 프로필, 비Git `--skip-git-repo-check`, `/hooks` 신뢰)
+- OpenAI Codex: `<agent-kit>/tools/codex.md` (`hc run` 시 `--no-daemon`, 헤드리스 검토 프로필 `-p agentkit-review -C handoff/<stem>`, 비Git `--skip-git-repo-check`, `/hooks` 신뢰)
 - Google Antigravity: `<agent-kit>/tools/antigravity.md` (`-p --mode accept-edits`, 통합 Gemini 쿼터 풀·`Orchestrator` 배정, `--agent` 4× 회피, Windows 샌드박스 예외)
 
 ## 9. 훅
@@ -84,7 +84,7 @@
 
 | 에이전트 | 전용 명세 | 설계자 | 작업자 | 검토자·조사 | guard 훅 | 스킬 등록 |
 |---|---|---|---|---|---|---|
-| Codex | `tools/codex.md` | 확인(2026-11-18, `codex --no-daemon`) | 확인(2026-11-14, 대화형 `--no-daemon`) | 확인(2026-11-25·12-01, `codex exec` 비대화형 `cell_review`) | `~/.codex/hooks.json` (`/hooks` 신뢰) | `~/.agents/skills` 링크 |
+| Codex | `tools/codex.md` | 확인(2026-11-18, `codex --no-daemon`) | 확인(2026-11-14, 대화형 `--no-daemon`) | 확인(2026-12-13, `codex exec -p agentkit-review -C handoff/<stem>` 1회 완주. 합격선 3회는 미실시) | `~/.codex/hooks.json` (`/hooks` 신뢰) | `~/.agents/skills` 링크 |
 | Claude | `tools/claude.md` | 기록 없음(`claude`) | 확인(2026-11-14, `claude --permission-mode auto`) | 확인(2026-11-25·12-01, `$null \| claude -p --permission-mode dontAsk`) | 플러그인 `hooks/hooks.json` 또는 `~/.claude/settings.json` | 플러그인(제자리) 또는 `~/.claude/skills` 링크 |
 | Antigravity | `tools/antigravity.md` | 확인(2026-12-01, `agy` · Herdr 자식 제어·상태 보고 확인) | 대화형 기동·보고 확인(`agy --mode auto --sandbox`; `probes/` 미실시) | 확인(2026-11-14 대화형 · 2026-12-13 단발성 `$null \| agy --mode accept-edits --sandbox --settings ... -p` 빈틈·완료 전 검토 합격선 통과) | `~/.gemini/config/hooks.json` | `~/.gemini/config/skills.json` |
 

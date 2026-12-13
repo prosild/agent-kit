@@ -1,0 +1,15 @@
+# agent-kit: headless review and research sessions
+#   codex exec --ephemeral -p agentkit-review -C "<project>/handoff/<stem>" "Read <project>/handoff/<stem>.md and follow it."
+# Read anywhere, write only under the working root (-C), no network, no web search.
+# install.ps1 copies this file to $CODEX_HOME/agentkit-review.config.toml. Edit the copy in agent-kit/tools, not the installed one.
+default_permissions = "cell_review"
+web_search = "disabled"
+
+[permissions.cell_review.filesystem]
+":root" = "read"
+
+[permissions.cell_review.filesystem.":project_roots"]
+"." = "write"
+
+[permissions.cell_review.network]
+enabled = false

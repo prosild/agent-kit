@@ -371,6 +371,8 @@ const cases = [
     writeFileSync(`${H2}/.claude/settings.json`, '{"hooks":{}}');
     mkdirSync(`${H3}/.codex`, { recursive: true });
     writeFileSync(`${H3}/.codex/hooks.json`, '{"command":"node /opt/agent-kit/hooks/guard.mjs"}');
+    // A Codex home that install.ps1 set up also holds the headless review profile (a missing copy is a WARN of its own).
+    writeFileSync(`${H3}/.codex/agentkit-review.config.toml`, readFileSync(join(KIT, 'tools', 'agentkit-review.config.toml'), 'utf8'));
     mkdirSync(`${H4}/.claude`, { recursive: true });
     writeFileSync(`${H4}/.claude/settings.json`, '{"disableAllHooks":true,"command":"node /opt/agent-kit/hooks/guard.mjs"}');
     const runChk = (h) => spawnSync(PWSH, [...PWSH_BASE, '-File', join(KIT, 'check-tools.ps1')],

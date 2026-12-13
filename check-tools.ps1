@@ -81,6 +81,18 @@ if ($homeDir) {
             }
         } catch {}
     }
+    # Codex headless review profile (`codex exec -p agentkit-review`): Codex ignores a missing profile file without an
+    # error and runs with the user's default permissions, so a missing or outdated copy is reported here.
+    $codexHooks = $hookFiles['codex']
+    if ((Test-Path -LiteralPath $codexHooks -PathType Leaf -ErrorAction SilentlyContinue) -and ([IO.File]::ReadAllText($codexHooks) -match 'guard\.mjs')) {
+        $profSrc = [IO.Path]::Combine($PSScriptRoot, 'tools', 'agentkit-review.config.toml')
+        $profDst = [IO.Path]::Combine($homeDir, '.codex', 'agentkit-review.config.toml')
+        try {
+            $norm = { param($p) ([IO.File]::ReadAllText($p)).TrimStart([char]0xFEFF).Replace("`r`n", "`n") }
+            if (-not (Test-Path -LiteralPath $profDst -PathType Leaf -ErrorAction SilentlyContinue)) { $hookIssues += "codex review profile is missing; run install.ps1 -Tools codex ($profDst)" }
+            elseif ((& $norm $profDst) -ne (& $norm $profSrc)) { $hookIssues += "codex review profile differs from the kit copy; run install.ps1 -Tools codex ($profDst)" }
+        } catch {}
+    }
 }
 $defaultsFile = if ($env:AGENTKIT_DEFAULTS_FILE) { $env:AGENTKIT_DEFAULTS_FILE } elseif (-not $env:AGENTKIT_HOME) { Join-Path $PSScriptRoot 'local-defaults.json' } else { '' }
 $defaultIssues = @()

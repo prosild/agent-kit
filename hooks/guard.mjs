@@ -262,7 +262,7 @@ const HOME = homedir();
 const REGISTRATION = ['.claude/settings.json', '.codex/hooks.json', '.gemini/config/hooks.json'].map((f) => absPath(HOME, f));
 const GLOBAL_AGENT_FILES = [
   '.claude/settings.json', '.claude/settings.local.json',
-  '.codex/hooks.json', '.codex/config.toml',
+  '.codex/hooks.json', '.codex/config.toml', '.codex/agentkit-review.config.toml',
   '.gemini/config/hooks.json', '.gemini/config/skills.json', '.gemini/config/plugins.json',
   '.gemini/config/mcp_config.json', '.gemini/config/config.json', '.gemini/config/rules.json',
   '.gemini/antigravity-cli/settings.json',

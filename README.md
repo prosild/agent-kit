@@ -38,7 +38,7 @@
    - **Codex · Antigravity — `install.ps1 -Tools codex,agy`**(훅 동작을 확인한 경로):
      - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File <agent-kit>/install.ps1 -Tools codex,agy`
      - Linux: `pwsh -NoProfile -File <agent-kit>/install.ps1 -Tools codex,agy`
-     - 스킬은 정션/심볼릭 링크(Codex `~/.agents/skills`)와 Antigravity `~/.gemini/config/skills.json`으로, 훅은 전역 `hooks.json`에 등록한다. `<agent-kit>`을 그대로 가리키므로 `git pull`만 하면 최신이다. 해제는 같은 명령에 `-Uninstall`.
+     - 스킬은 정션/심볼릭 링크(Codex `~/.agents/skills`)와 Antigravity `~/.gemini/config/skills.json`으로, 훅은 전역 `hooks.json`에 등록한다. `<agent-kit>`을 그대로 가리키므로 `git pull`만 하면 최신이다. Codex 헤드리스 검토 프로필(`~/.codex/agentkit-review.config.toml`)만 복사본이라, `check-tools.ps1`이 `codex review profile differs`를 내면 같은 명령을 다시 실행한다. 해제는 같은 명령에 `-Uninstall`.
      - Codex는 새로 생겼거나 바뀐 훅을 사용자가 `/hooks`에서 신뢰해야 실행한다. 설치 뒤 Codex에서 `/hooks`를 한 번 확인한다.
    - `-Tools`를 빼면 세 도구를 모두 `install.ps1`로 등록한다(Claude도 정션과 `~/.claude/settings.json` 훅으로 등록).
    - **Codex · Antigravity 플러그인(훅 실행 미확인, 2026-11-26)**: 매니페스트(`.codex-plugin/`, `.agents/plugins/marketplace.json`, `.antigravity-plugin/`, 루트 `hooks.json`)가 들어 있어 `codex plugin marketplace add <agent-kit>` 뒤 `codex plugin add agent-kit@agent-kit`, `agy plugin install <agent-kit>`으로 설치는 된다. 두 도구는 플러그인을 캐시 폴더로 복사하므로 키트를 갱신할 때마다 다시 설치해야 하고, 복사본의 훅이 실제로 차단하는지는 아직 확인하지 못했다.
@@ -86,7 +86,7 @@
 | `tools/` | AI 도구별 전용 명세(`claude.md`·`codex.md`·`antigravity.md` — 플래그·권한·쿼터·저장 경로, 80줄 이내) | 해당 도구를 쓰거나 갱신할 때만 |
 | `RUNBOOK.md` | 공통 운영 요령(검증·hc·worktree·훅·에이전트 카탈로그·반복 실패 시 하네스 수정 15절) | 막혔을 때 해당 절만 |
 | `.claude-plugin/`, `hooks/hooks.json`, `.codex-plugin/`, `.agents/plugins/`, `.antigravity-plugin/`, `hooks.json` | 도구별 플러그인 매니페스트와 플러그인용 훅 등록 파일(이 저장소가 곧 플러그인 하나) | 각 도구의 플러그인 설치 명령 |
-| `install.ps1` | 스킬 3종 연결과 `guard.mjs` 훅 병합 등록(`-Tools <claude,codex,agy>`로 도구 선택, `-Uninstall` 지원) | 사용자 (최초 1회) |
+| `install.ps1` | 스킬 3종 연결, `guard.mjs` 훅 병합 등록, Codex 헤드리스 검토 프로필 복사(`-Tools <claude,codex,agy>`로 도구 선택, `-Uninstall` 지원) | 사용자 (최초 1회, 검토 프로필이 바뀌면 다시) |
 | `init.ps1`, `git-exclude.txt` | 템플릿 복사(경로 갱신 포함), Git 제외(`-TrackSpec` 선택 가능)와 `pre-push` 설치 | 설계자·작업자가 실행 |
 | `verify.ps1` | 인계 기준 고정(`-Prepare`), 검증 실행, 경량 수락(`-Accept` / `-Accept -Manual`), 제출 대조(`-CheckAccepted`), 접은 작업 닫기(`-Cancel`) | 작업자·설계자가 실행 |
 | `check-tools.ps1`, `tool-versions.txt` | 에이전트 도구 버전 변경 및 훅 무결성 점검. 반영 절차는 RUNBOOK 14절 | `init.ps1`이 실행 |

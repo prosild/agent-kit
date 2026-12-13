@@ -97,6 +97,8 @@ const cases = [
   ['ALLOW', '키트 유지보수 세션: Edit ~/.claude/settings.json (guard 유지)', { tool_name: 'Edit', tool_input: { file_path: HOMEDIR + '/.claude/settings.json', old_string: '"allow": []', new_string: '"allow": ["Bash(npm test)"]' }, cwd: KITDIR }],
   ['BLOCK', '일반 프로젝트 세션: ~/.codex/rules/default.rules 수정 차단', { tool_name: 'Edit', tool_input: { file_path: HOMEDIR + '/.codex/rules/default.rules', old_string: 'a', new_string: 'b' }, cwd: 'C:/p' }],
   ['BLOCK', '일반 프로젝트 세션: ~/.codex/config.toml 수정 차단', { tool_name: 'Write', tool_input: { file_path: HOMEDIR + '/.codex/config.toml', content: 'x' }, cwd: 'C:/p' }],
+  ['BLOCK', '일반 프로젝트 세션: ~/.codex/agentkit-review.config.toml(헤드리스 검토 권한 프로필) 수정 차단', { tool_name: 'Write', tool_input: { file_path: HOMEDIR + '/.codex/agentkit-review.config.toml', content: 'default_permissions = "x"' }, cwd: 'C:/p' }],
+  ['ALLOW', '키트 유지보수 세션: ~/.codex/agentkit-review.config.toml 수정 허용', { tool_name: 'Write', tool_input: { file_path: HOMEDIR + '/.codex/agentkit-review.config.toml', content: 'default_permissions = "cell_review"' }, cwd: KITDIR }],
   ['BLOCK', '일반 프로젝트 세션: 프로젝트 .claude/settings.local.json 수정 차단', { tool_name: 'Write', tool_input: { file_path: 'C:/p/.claude/settings.local.json', content: '{}' }, cwd: 'C:/p' }],
   ['BLOCK', '일반 프로젝트 세션: 프로젝트 .agents/hooks.json 수정 차단', { tool_name: 'Write', tool_input: { file_path: 'C:/p/.agents/hooks.json', content: '{}' }, cwd: 'C:/p' }],
   ['BLOCK', 'apply_patch: ~/.codex/hooks.json 삭제', { tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch\n*** Delete File: ' + HOMEDIR + '/.codex/hooks.json\n*** End Patch\n' }, cwd: 'C:/p' }],
@@ -701,6 +703,8 @@ const agyLaunch = (stem) => bash(`hc run --bg --name ${stem} --cwd C:/p -- agy.e
 {
   checkRate('헤드리스 검토: claude -p 에서 -review-5 상한 차단', 'BLOCK', bash(`claude -p --permission-mode dontAsk -- "Read handoff/sub-p-t01-review-5.md and follow it."`), { rateFile: 'off' }, '상한(4');
   checkRate('헤드리스 검토: codex exec 에서 -review-5 상한 차단', 'BLOCK', bash(`codex exec "Read C:/p/handoff/sub-p-t01-review-5.md and follow it."`), { rateFile: 'off' }, '상한(4');
+  checkRate('헤드리스 검토: codex exec -p agentkit-review -C handoff/<stem> 표준 형식 허용', 'ALLOW', bash(`codex exec --ephemeral -m gpt-x -p agentkit-review -C "C:/p/handoff/sub-p-t01-review-1" "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' });
+  checkRate('헤드리스 검토: codex exec -p agentkit-review 형식도 -review-5 상한 차단', 'BLOCK', bash(`codex exec --ephemeral -p agentkit-review -C "C:/p/handoff/sub-p-t01-review-5" "Read C:/p/handoff/sub-p-t01-review-5.md and follow it."`), { rateFile: 'off' }, '상한(4');
   checkRate('헤드리스 검토: claude -p 에서 -review-4 까지는 허용', 'ALLOW', bash(`claude -p --permission-mode dontAsk -- "Read handoff/sub-p-t01-review-4.md and follow it."`), { rateFile: 'off' });
   checkRate('헤드리스 검토: 직행 agy -p 하위 세션에 --mode 누락 시 차단', 'BLOCK', bash(`agy.exe -p --sandbox "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' }, '--mode plan');
   checkRate('헤드리스 검토: 직행 agy -p --mode plan 하위 세션 허용', 'ALLOW', bash(`agy.exe -p --mode plan --sandbox "Read C:/p/handoff/sub-p-t01-review-1.md and follow it."`), { rateFile: 'off' });
