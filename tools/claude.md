@@ -19,6 +19,7 @@
   - `--tools "Read,Glob,Grep,Write,Edit"`: `Bash`·`PowerShell`·`Skill` 도구를 원천 제외한다 `[실측 2026-12-01]`. 읽기 조사만 `WebSearch`를 추가한다.
   - `--allowedTools`에 `Read`·`Glob`·`Grep`을 넣으면 PC 전체 읽기가 열리므로 넣지 않는다(외부 폴더는 `--add-dir` 사용). 쓰기 허용은 `Edit(<보고경로>)`가 `Write`까지 함께 덮는다(`Write(<경로>)` 단독은 미적용) `[실측 2026-11-25]`.
   - `--strict-mcp-config`(`--mcp-config` 미지정 시 MCP 0개) + `--no-session-persistence`(세션 파일 미저장) + `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`(자동 메모리 차단, `--bare` 도움말 참조)을 함께 쓴다 `[help]`.
+  - `hc run` 터미널에 띄울 때는 환경변수를 넘길 수 없으므로 `--settings "<agent-kit>/tools/claude-review.settings.json"`(`autoMemoryEnabled: false`, 그 세션에만 적용)으로 자동 메모리를 끄고, `--output-format stream-json --verbose`로 단계별 진행(도구 호출과 결과)을 화면에 내보낸다. 기본 `text`는 마지막 답만 나온다 `[공식 문서 memory·settings·headless, 실측 2026-12-14]`.
 
 ## 2. 훅·플러그인·규칙 파일
 - 등록(둘 중 하나만 사용; 이중 등록은 `check-tools.ps1`이 경고):
